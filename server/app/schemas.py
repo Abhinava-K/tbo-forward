@@ -1,0 +1,229 @@
+"""Strict Pydantic v2 schemas and domain enums for TBO Meridian."""
+
+from enum import Enum
+from typing import Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class AssetType(str, Enum):
+    HOTEL = "HOTEL"
+    FLIGHT = "FLIGHT"
+
+
+class L2BRegime(str, Enum):
+    SUPPLY_SHORTAGE = "TRUE_SUPPLY_SHORTAGE"    # High conv + stockouts -> Pre-buy
+    PRICE_FRICTION = "PRICE_FRICTION_MIRAGE"    # High search + low conv -> Audit supplier rate
+    STABLE_YIELD = "STABLE_CONVERSION"          # Normal baseline flow
+
+
+class ActionSignal(str, Enum):
+    BUY_NOW = "COMMIT_PRE_BUY"
+    WAIT = "HOLD_MONITOR"
+    NEGOTIATE = "SUPPLIER_RATE_AUDIT"
+    SKIP = "UNPROFITABLE_RISK"
+    LIQUIDATE = "DISTRESS_LIQUIDATION_ALERT"
+
+
+class InventorySKU(BaseModel):
+    sku_id: str
+    name: str
+    destination: str
+    asset_type: AssetType
+    travel_window: str
+    days_to_departure: int = Field(ge=0)
+    wholesale_cost: float = Field(gt=0)
+    current_market_price: float = Field(gt=0)
+    historical_bookings: int = Field(ge=0)
+    search_volume: int = Field(ge=0)
+    baseline_l2b: float = Field(ge=0)
+    was_sold_out: bool
+    post_sellout_searches: int = Field(ge=0)
+    cancellation_rate: float = Field(ge=0.0, le=1.0)
+    demand_std_dev: float = Field(ge=0.0)
+    physical_capacity: int = Field(ge=0)
+    min_lot_size: int = Field(ge=1)
+    price_elasticity: float
+    external_signal: str
+    external_signal_category: str
+    current_pacing_pct: float = Field(ge=0.0)
+    wash_cutoff_days: int = Field(ge=0)
+    wash_salvage_rate: float = Field(ge=0.0, le=1.0)
+    correlated_sku_id: Optional[str] = None
+
+
+class OptimizationRequest(BaseModel):
+    budget: float = Field(
+        default=250000.0, ge=0.0, le=1e9, description="Total capital budget limit ($)"
+    )
+    risk_aversion: float = Field(
+        default=0.5, ge=0.0, le=2.0, description="0=Aggressive, 1=Balanced, 2=Conservative"
+    )
+    max_destination_concentration: float = Field(
+        default=0.40, ge=0.10, le=1.0, description="Max budget % allowed per destination"
+    )
+    max_period_concentration: float = Field(
+        default=1.0, ge=0.10, le=1.0, description="Max budget % allowed per travel period"
+    )
+    cancellation_shock: float = Field(
+        default=0.0, ge=0.0, le=0.50, description="Stress-test cancellation surge (0% to 50%)"
+    )
+    supplier_cost_shock: float = Field(
+        default=0.0, ge=-0.25, le=0.30, description="Wholesale procurement cost shift (-25% to +30%)"
+    )
+    asset_filter: Optional[AssetType] = None
+    travel_period_filter: Optional[str] = None
+    locked_lots: Optional[Dict[str, int]] = None
+    custom_markups: Optional[Dict[str, float]] = None
+    enforce_min_lots: bool = True
+    couple_corridors: bool = True
+
+
+class AllocationLineItem(BaseModel):
+    sku_id: str
+    name: str
+    destination: str
+    asset_type: AssetType
+    travel_window: str
+    travel_period: str
+    days_to_departure: int
+    wholesale_cost: float
+    current_market_price: float
+    wholesale_discount_pct: float
+    opportunity_score: float
+    min_lot_size: int
+    recommended_units: int
+    capital_allocated: float
+    recommended_selling_price: float
+    recommended_markup_pct: float
+    liquidation_break_even_price: float
+    uncensored_demand: float
+    historical_bookings: int
+    search_volume: int
+    lost_demand_searches: int
+    trend_uplift_pct: float
+    signal_uplift_pct: float
+    forecast_trajectory: List[float]
+    expected_net_profit: float
+    expected_roi_pct: float
+    spoilage_risk_cost: float
+    l2b_ratio: float
+    l2b_regime: L2BRegime
+    optimal_buy_lead_days: int
+    purchase_timing_status: str
+    purchase_timing_label: str
+    action_signal: ActionSignal
+    external_signal: str
+    external_signal_category: str
+    current_pacing_pct: float
+    wash_cutoff_days: int
+    wash_salvage_rate: float
+    effective_wash_salvage_rate: float
+    is_wash_window_active: bool
+    is_distress_risk: bool
+    is_locked: bool = False
+    correlated_sku_id: Optional[str] = None
+
+
+class BenchmarkComparison(BaseModel):
+    strategy: str
+    total_allocated: float
+    expected_profit: float
+    expected_roi_pct: float
+    spoilage_write_off: float
+    mirage_wasted_capital: float
+
+
+class OptimizationResponse(BaseModel):
+    status: str
+    input_budget: float
+    total_allocated: float
+    unallocated_cash: float
+    budget_utilization_pct: float
+    expected_portfolio_profit: float
+    portfolio_roi_pct: float
+    total_value_at_risk: float
+    shadow_price_per_1k: float
+    allocations: List[AllocationLineItem]
+    backtest_alpha_pct: float
+    total_search_volume: int
+    total_historical_bookings: int
+    total_bookable_units: int
+    recovered_stockout_units: int
+    available_travel_periods: List[str]
+    dataset_name: str
+    benchmark: Optional[Dict[str, BenchmarkComparison]] = None
+
+
+class WashClauseSimRequest(BaseModel):
+    sku_id: str
+    contract_a_discount_pct: float = Field(default=0.30, ge=0.0, le=0.90)
+    contract_a_wash_refund_pct: float = Field(default=0.00, ge=0.0, le=1.0)
+    contract_b_discount_pct: float = Field(default=0.22, ge=0.0, le=0.90)
+    contract_b_wash_refund_pct: float = Field(default=0.75, ge=0.0, le=1.0)
+    contract_b_cutoff_days: int = Field(default=15, ge=0, le=180)
+    cancellation_shock: float = Field(default=0.0, ge=0.0, le=0.50)
+
+
+class WashClauseSimResponse(BaseModel):
+    sku_id: str
+    name: str
+    contract_a_optimal_units: int
+    contract_a_net_profit: float
+    contract_a_spoilage_risk: float
+    contract_a_roi_pct: float
+    contract_b_optimal_units: int
+    contract_b_net_profit: float
+    contract_b_spoilage_risk: float
+    contract_b_roi_pct: float
+    recommended_contract: str
+    recommendation_reason: str
+
+
+class CsvUploadRequest(BaseModel):
+    csv_content: str
+    filename: str = "custom_inventory.csv"
+
+
+class SupplierPurchaseOrderPayload(BaseModel):
+    sku_id: str
+    supplier_block_name: str
+    destination: str
+    asset_type: AssetType
+    travel_window: str
+    committed_units: int
+    min_lot_size: int
+    agreed_net_rate: float
+    total_commitment_usd: float
+    recommended_b2b_sell_rate: float
+    wash_cutoff_days: int
+    effective_wash_salvage_pct: float
+    execution_timing: str
+    approval_state: str
+
+
+class SupplierRateAuditRFQ(BaseModel):
+    sku_id: str
+    supplier_block_name: str
+    destination: str
+    current_net_rate: float
+    target_net_rate: float
+    observed_l2b_ratio: float
+    reason: str
+
+
+class SupplierDistressStopSale(BaseModel):
+    sku_id: str
+    supplier_block_name: str
+    destination: str
+    days_to_departure: int
+    fire_sale_floor_rate: float
+    pacing_pct: float
+
+
+class SupplierIntegrationPayload(BaseModel):
+    generated_at_dataset: str
+    total_committed_capital_usd: float
+    total_bookable_units: int
+    purchase_orders: List[SupplierPurchaseOrderPayload]
+    rate_audit_rfqs: List[SupplierRateAuditRFQ]
+    distress_stop_sales: List[SupplierDistressStopSale]

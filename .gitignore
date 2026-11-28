@@ -1,0 +1,42 @@
+# Ignore everything at repository root except client/, server/, README.md, and .gitignore
+/*
+!/client/
+!/server/
+!/README.md
+!.gitignore
+
+# Explicitly exclude workspace docs, skills, legacy folders, and batch scripts
+/skills/
+/problems/
+/frontend/
+/run.bat
+
+# Ignore all Markdown files anywhere except root README.md
+*.md
+!/README.md
+
+# Python / Server artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Node / Client build & dependency artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+logs/
+*.log
+
+# Environment, IDE & OS files
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
