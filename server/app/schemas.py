@@ -1,4 +1,4 @@
-"""Strict Pydantic v2 schemas and domain enums for TBO Meridian."""
+"""Strict Pydantic v2 schemas and domain enums for TBO Forward."""
 
 from enum import Enum
 from typing import Dict, List, Optional
@@ -22,6 +22,13 @@ class ActionSignal(str, Enum):
     NEGOTIATE = "SUPPLIER_RATE_AUDIT"
     SKIP = "UNPROFITABLE_RISK"
     LIQUIDATE = "DISTRESS_LIQUIDATION_ALERT"
+
+
+class VelocityTier(str, Enum):
+    HOT_FAST_BURN = "HOT_FAST_BURN"
+    WARM_STEADY = "WARM_STEADY"
+    SLOW_BATCH = "SLOW_BATCH"
+    COLD_DORMANT = "COLD_DORMANT"
 
 
 class InventorySKU(BaseModel):
@@ -103,6 +110,9 @@ class AllocationLineItem(BaseModel):
     trend_uplift_pct: float
     signal_uplift_pct: float
     forecast_trajectory: List[float]
+    demand_p10: float = 0.0
+    demand_p50: float = 0.0
+    demand_p90: float = 0.0
     expected_net_profit: float
     expected_roi_pct: float
     spoilage_risk_cost: float
@@ -122,6 +132,17 @@ class AllocationLineItem(BaseModel):
     is_distress_risk: bool
     is_locked: bool = False
     correlated_sku_id: Optional[str] = None
+    abc_xyz_class: str = "BY"
+    rate_lock_days_left: int = 0
+    overbook_buffer_pct: float = 0.0
+    channel_ringfence_status: str = "RING_FENCED_FIRM"
+    ml_daily_burn_rate: float = 0.0
+    days_of_supply: float = 999.0
+    ml_velocity_zscore: float = 0.0
+    order_request_pressure_score: float = 0.0
+    velocity_tier: VelocityTier = VelocityTier.WARM_STEADY
+    warehouse_sync_cadence: str = "PRIORITY_60M"
+    warehouse_sync_minutes: int = 60
 
 
 class BenchmarkComparison(BaseModel):
@@ -151,6 +172,10 @@ class OptimizationResponse(BaseModel):
     recovered_stockout_units: int
     available_travel_periods: List[str]
     dataset_name: str
+    buffer_hoarding_avoided_usd: float = 0.0
+    mirage_capital_saved_usd: float = 0.0
+    ml_hot_sku_count: int = 0
+    ml_model_r2: float = 0.0
     benchmark: Optional[Dict[str, BenchmarkComparison]] = None
 
 
@@ -220,6 +245,18 @@ class SupplierDistressStopSale(BaseModel):
     pacing_pct: float
 
 
+class WarehouseSyncNotice(BaseModel):
+    sku_id: str
+    supplier_block_name: str
+    destination: str
+    velocity_tier: VelocityTier
+    warehouse_sync_cadence: str
+    warehouse_sync_minutes: int
+    ml_daily_burn_rate: float
+    days_of_supply: float
+    order_request_pressure_score: float
+
+
 class SupplierIntegrationPayload(BaseModel):
     generated_at_dataset: str
     total_committed_capital_usd: float
@@ -227,3 +264,4 @@ class SupplierIntegrationPayload(BaseModel):
     purchase_orders: List[SupplierPurchaseOrderPayload]
     rate_audit_rfqs: List[SupplierRateAuditRFQ]
     distress_stop_sales: List[SupplierDistressStopSale]
+    warehouse_sync_notices: List[WarehouseSyncNotice] = []

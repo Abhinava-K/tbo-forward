@@ -122,7 +122,7 @@ export function NavRail({
               VP
             </div>
             <div>
-              <p className="text-xs font-medium text-zinc-200">Travel Buyer Desk</p>
+              <p className="text-xs font-medium text-zinc-200">TBO Yield & Procurement</p>
               <p className="flex items-center gap-1 text-[10px] text-zinc-500 tabular-nums">
                 <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                 {lockedCount > 0 ? `${lockedCount} lots locked` : 'MILP + Tobit Live'}

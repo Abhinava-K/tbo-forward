@@ -11,6 +11,12 @@ export type ActionSignal =
   | 'UNPROFITABLE_RISK'
   | 'DISTRESS_LIQUIDATION_ALERT';
 
+export type VelocityTier =
+  | 'HOT_FAST_BURN'
+  | 'WARM_STEADY'
+  | 'SLOW_BATCH'
+  | 'COLD_DORMANT';
+
 export type AsyncState<T> =
   | { status: 'idle' }
   | { status: 'loading'; previous?: T }
@@ -42,6 +48,9 @@ export interface AllocationLineItem {
   trend_uplift_pct: number;
   signal_uplift_pct: number;
   forecast_trajectory: number[];
+  demand_p10: number;
+  demand_p50: number;
+  demand_p90: number;
   expected_net_profit: number;
   expected_roi_pct: number;
   spoilage_risk_cost: number;
@@ -61,6 +70,17 @@ export interface AllocationLineItem {
   is_distress_risk: boolean;
   is_locked: boolean;
   correlated_sku_id?: string | null;
+  abc_xyz_class: string;
+  rate_lock_days_left: number;
+  overbook_buffer_pct: number;
+  channel_ringfence_status: string;
+  ml_daily_burn_rate: number;
+  days_of_supply: number;
+  ml_velocity_zscore: number;
+  order_request_pressure_score: number;
+  velocity_tier: VelocityTier;
+  warehouse_sync_cadence: string;
+  warehouse_sync_minutes: number;
 }
 
 export interface BenchmarkComparison {
@@ -90,6 +110,10 @@ export interface OptimizationResponse {
   recovered_stockout_units: number;
   available_travel_periods: string[];
   dataset_name: string;
+  buffer_hoarding_avoided_usd: number;
+  mirage_capital_saved_usd: number;
+  ml_hot_sku_count: number;
+  ml_model_r2: number;
   benchmark?: Record<string, BenchmarkComparison>;
 }
 
@@ -176,5 +200,16 @@ export interface SupplierIntegrationPayload {
     days_to_departure: number;
     fire_sale_floor_rate: number;
     pacing_pct: number;
+  }>;
+  warehouse_sync_notices: Array<{
+    sku_id: string;
+    supplier_block_name: string;
+    destination: string;
+    velocity_tier: VelocityTier;
+    warehouse_sync_cadence: string;
+    warehouse_sync_minutes: number;
+    ml_daily_burn_rate: number;
+    days_of_supply: number;
+    order_request_pressure_score: number;
   }>;
 }

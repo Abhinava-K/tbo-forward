@@ -15,7 +15,7 @@ import type {
   WashClauseParams,
   WashClauseSimResponse,
 } from '../types';
-import { formatCurrency, formatInteger } from '../utils/formatters';
+import { formatCurrency, formatInteger, VELOCITY_TIER_META } from '../utils/formatters';
 
 interface SkuInspectorDrawerProps {
   sku: AllocationLineItem;
@@ -170,6 +170,47 @@ export function SkuInspectorDrawer({
             </div>
           )}
 
+          {/* Booking Velocity & Supplier Feed Cadence */}
+          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                Booking Velocity & Supplier Feed Cadence
+              </h3>
+              <span
+                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${VELOCITY_TIER_META[sku.velocity_tier].classes}`}
+              >
+                {VELOCITY_TIER_META[sku.velocity_tier].label} ·{' '}
+                {VELOCITY_TIER_META[sku.velocity_tier].syncLabel}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2.5 text-xs tabular-nums">
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
+                <p className="text-[10px] text-zinc-500">Room/Seat Burn</p>
+                <p className="mt-0.5 font-mono font-semibold text-zinc-100">
+                  {sku.ml_daily_burn_rate.toFixed(1)} u/day
+                </p>
+              </div>
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
+                <p className="text-[10px] text-zinc-500">Allotment Runway</p>
+                <p className="mt-0.5 font-mono font-semibold text-emerald-400">
+                  {sku.days_of_supply.toFixed(1)}d
+                </p>
+              </div>
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
+                <p className="text-[10px] text-zinc-500">Agent Demand Idx</p>
+                <p className="mt-0.5 font-mono font-semibold text-blue-300">
+                  {sku.order_request_pressure_score.toFixed(0)} / 100
+                </p>
+              </div>
+            </div>
+            <p className="mt-2.5 text-[11px] text-zinc-400 tabular-nums">
+              Supplier Allotment API polled every{' '}
+              <strong className="font-mono text-zinc-200">{sku.warehouse_sync_minutes}m</strong>{' '}
+              ({sku.warehouse_sync_cadence}) · Velocity z-score {sku.ml_velocity_zscore >= 0 ? '+' : ''}
+              {sku.ml_velocity_zscore.toFixed(2)}.
+            </p>
+          </div>
+
           {/* Tobit Demand De-Censoring & L2B */}
           <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
             <div className="flex items-center justify-between">
@@ -206,9 +247,61 @@ export function SkuInspectorDrawer({
             </p>
           </div>
 
-          {/* 4-Week Demand Trajectory */}
+          {/* Probabilistic Quantiles & 4-Week Demand Trajectory */}
           <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <h3 className="text-xs font-semibold text-zinc-200">4-Week Forecast Trajectory</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                Quantile Demand Curve (P10 / P50 / P90)
+              </h3>
+              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                {sku.abc_xyz_class} · OB +{sku.overbook_buffer_pct.toFixed(1)}%
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2 text-xs tabular-nums">
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
+                <p className="text-[10px] text-zinc-500">P10 Tail Floor</p>
+                <p className="mt-0.5 font-mono font-semibold text-amber-300">
+                  {sku.demand_p10.toFixed(0)}u
+                </p>
+              </div>
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
+                <p className="text-[10px] text-zinc-500">P50 Net Median</p>
+                <p className="mt-0.5 font-mono font-semibold text-zinc-100">
+                  {sku.demand_p50.toFixed(0)}u
+                </p>
+              </div>
+              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
+                <p className="text-[10px] text-zinc-500">P90 Upside Cap</p>
+                <p className="mt-0.5 font-mono font-semibold text-emerald-400">
+                  {sku.demand_p90.toFixed(0)}u
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-3 text-[11px] tabular-nums">
+              <div className="text-zinc-400">
+                Rate-Lock Cutoff:{' '}
+                <strong
+                  className={
+                    sku.rate_lock_days_left > 0 ? 'text-emerald-400' : 'text-amber-300'
+                  }
+                >
+                  {sku.rate_lock_days_left > 0
+                    ? `${sku.rate_lock_days_left}d window left`
+                    : 'Past wash cutoff (P50 capped)'}
+                </strong>
+              </div>
+              <div className="text-right text-zinc-400">
+                Channel:{' '}
+                <strong className="text-zinc-200">
+                  {sku.channel_ringfence_status === 'RING_FENCED_FLEX_WASH'
+                    ? 'Ring-Fenced Flex'
+                    : 'Ring-Fenced Firm'}
+                </strong>
+              </div>
+            </div>
+
             <div className="mt-3 flex h-24 items-end gap-3">
               {sku.forecast_trajectory.map((val, idx) => {
                 const heightPct = Math.max(8, (val / maxForecast) * 100);

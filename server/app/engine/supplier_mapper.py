@@ -9,16 +9,31 @@ from app.schemas import (
     SupplierIntegrationPayload,
     SupplierPurchaseOrderPayload,
     SupplierRateAuditRFQ,
+    WarehouseSyncNotice,
 )
 
 
 def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierIntegrationPayload:
-    """Builds structured PO, rate-audit RFQ, and distress stop-sale directives from optimization output."""
+    """Builds structured PO, rate-audit RFQ, distress stop-sale, and warehouse sync cadence directives."""
     pos: List[SupplierPurchaseOrderPayload] = []
     rfqs: List[SupplierRateAuditRFQ] = []
     stop_sales: List[SupplierDistressStopSale] = []
+    sync_notices: List[WarehouseSyncNotice] = []
 
     for item in opt.allocations:
+        sync_notices.append(
+            WarehouseSyncNotice(
+                sku_id=item.sku_id,
+                supplier_block_name=item.name,
+                destination=item.destination,
+                velocity_tier=item.velocity_tier,
+                warehouse_sync_cadence=item.warehouse_sync_cadence,
+                warehouse_sync_minutes=item.warehouse_sync_minutes,
+                ml_daily_burn_rate=item.ml_daily_burn_rate,
+                days_of_supply=item.days_of_supply,
+                order_request_pressure_score=item.order_request_pressure_score,
+            )
+        )
         if item.recommended_units > 0:
             pos.append(
                 SupplierPurchaseOrderPayload(
@@ -62,6 +77,10 @@ def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierInt
                 )
             )
 
+    sync_notices.sort(
+        key=lambda n: (n.warehouse_sync_minutes, -n.order_request_pressure_score)
+    )
+
     return SupplierIntegrationPayload(
         generated_at_dataset=opt.dataset_name,
         total_committed_capital_usd=opt.total_allocated,
@@ -69,4 +88,5 @@ def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierInt
         purchase_orders=pos,
         rate_audit_rfqs=rfqs,
         distress_stop_sales=stop_sales,
+        warehouse_sync_notices=sync_notices,
     )

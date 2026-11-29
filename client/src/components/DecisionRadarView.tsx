@@ -12,8 +12,9 @@ import type {
   AssetType,
   OptimizationRequest,
   OptimizationResponse,
+  VelocityTier,
 } from '../types';
-import { formatCurrency, formatInteger } from '../utils/formatters';
+import { formatCurrency, formatInteger, VELOCITY_TIER_META } from '../utils/formatters';
 
 interface DecisionRadarViewProps {
   data: OptimizationResponse;
@@ -38,6 +39,29 @@ type SignalFilter =
   | 'COMMIT_PRE_BUY'
   | 'SUPPLIER_RATE_AUDIT'
   | 'DISTRESS_LIQUIDATION_ALERT';
+
+type AbcFilter = 'ALL' | 'HIGH_VALUE' | 'Z_VOLATILE';
+
+type VelocityFilter = 'ALL' | VelocityTier;
+
+function toAbcFilter(value: string): AbcFilter {
+  if (value === 'HIGH_VALUE' || value === 'Z_VOLATILE') {
+    return value;
+  }
+  return 'ALL';
+}
+
+function toVelocityFilter(value: string): VelocityFilter {
+  if (
+    value === 'HOT_FAST_BURN' ||
+    value === 'WARM_STEADY' ||
+    value === 'SLOW_BATCH' ||
+    value === 'COLD_DORMANT'
+  ) {
+    return value;
+  }
+  return 'ALL';
+}
 
 function toSignalFilter(value: string): SignalFilter {
   if (
@@ -84,6 +108,8 @@ export function DecisionRadarView({
 }: DecisionRadarViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [signalFilter, setSignalFilter] = useState<SignalFilter>('ALL');
+  const [abcFilter, setAbcFilter] = useState<AbcFilter>('ALL');
+  const [velocityFilter, setVelocityFilter] = useState<VelocityFilter>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('capital_allocated');
   const [sortDesc, setSortDesc] = useState(true);
   const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
@@ -103,6 +129,15 @@ export function DecisionRadarView({
       if (signalFilter !== 'ALL' && item.action_signal !== signalFilter) {
         return false;
       }
+      if (abcFilter === 'HIGH_VALUE' && !item.abc_xyz_class.startsWith('A')) {
+        return false;
+      }
+      if (abcFilter === 'Z_VOLATILE' && !item.abc_xyz_class.endsWith('Z')) {
+        return false;
+      }
+      if (velocityFilter !== 'ALL' && item.velocity_tier !== velocityFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.sku_id.toLowerCase().includes(q) ||
@@ -119,7 +154,7 @@ export function DecisionRadarView({
       }
       return sortDesc ? bv - av : av - bv;
     });
-  }, [data.allocations, searchQuery, signalFilter, sortKey, sortDesc]);
+  }, [data.allocations, searchQuery, signalFilter, abcFilter, velocityFilter, sortKey, sortDesc]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -290,6 +325,36 @@ export function DecisionRadarView({
               <option value="SUPPLIER_RATE_AUDIT">Rate Audit RFQ</option>
               <option value="DISTRESS_LIQUIDATION_ALERT">Distress Watch</option>
             </select>
+
+            <label className="sr-only" htmlFor="abc-filter-select">
+              Filter by ABC-XYZ tier
+            </label>
+            <select
+              id="abc-filter-select"
+              value={abcFilter}
+              onChange={(e) => setAbcFilter(toAbcFilter(e.target.value))}
+              className="rounded-md border border-white/[0.08] bg-[#16161A] px-2.5 py-1.5 text-base text-zinc-200 focus:border-emerald-500/50 focus:outline-none sm:text-xs"
+            >
+              <option value="ALL">All ABC-XYZ Tiers</option>
+              <option value="HIGH_VALUE">Class A High-Margin</option>
+              <option value="Z_VOLATILE">Z-Class Volatile (Hoard Risk)</option>
+            </select>
+
+            <label className="sr-only" htmlFor="velocity-filter-select">
+              Filter by velocity & sync cadence
+            </label>
+            <select
+              id="velocity-filter-select"
+              value={velocityFilter}
+              onChange={(e) => setVelocityFilter(toVelocityFilter(e.target.value))}
+              className="rounded-md border border-white/[0.08] bg-[#16161A] px-2.5 py-1.5 text-base text-zinc-200 focus:border-emerald-500/50 focus:outline-none sm:text-xs"
+            >
+              <option value="ALL">All Supplier Feed Cadences</option>
+              <option value="HOT_FAST_BURN">Fast-Selling Blocks (5m Feed)</option>
+              <option value="WARM_STEADY">Steady Pace (60m Feed)</option>
+              <option value="SLOW_BATCH">Slow Movers (24h Poll)</option>
+              <option value="COLD_DORMANT">Cold / Mirage (7d Sweep)</option>
+            </select>
           </div>
 
           <button
@@ -390,8 +455,8 @@ export function DecisionRadarView({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] bg-[#16161A] text-[11px] font-medium text-zinc-400">
-                <th className="px-4 py-2.5">SKU / Inventory Block</th>
-                <th className="px-3 py-2.5">Signal</th>
+                <th className="px-4 py-2.5">Room / Seat Allotment</th>
+                <th className="px-3 py-2.5">Action & Timing</th>
                 <th className="px-3 py-2.5 text-right">
                   <button
                     type="button"
@@ -413,6 +478,7 @@ export function DecisionRadarView({
                   </button>
                 </th>
                 <th className="px-3 py-2.5 text-right">Units</th>
+                <th className="px-3 py-2.5 text-right">B2B Sell Rate</th>
                 <th className="px-3 py-2.5 text-right">
                   <button
                     type="button"
@@ -449,8 +515,8 @@ export function DecisionRadarView({
             <tbody className="divide-y divide-white/[0.06]">
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-xs text-zinc-500">
-                    No SKUs match the active filters.
+                  <td colSpan={10} className="px-4 py-8 text-center text-xs text-zinc-500">
+                    No room or flight blocks match the active filters.
                   </td>
                 </tr>
               ) : (
@@ -481,16 +547,34 @@ export function DecisionRadarView({
                           </span>
                           <span className="font-medium text-zinc-100">{row.name}</span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-zinc-500">
-                          {row.asset_type} · {row.destination} · {row.travel_window}
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 tabular-nums">
+                          <span>
+                            {row.asset_type} · {row.destination}
+                          </span>
+                          <span className="font-mono text-zinc-400">{row.abc_xyz_class}</span>
+                          <span>
+                            ·{' '}
+                            {row.rate_lock_days_left > 0
+                              ? `Lock ${row.rate_lock_days_left}d`
+                              : 'Cutoff passed'}
+                          </span>
+                          <span
+                            className={`rounded border px-1 py-0.2 font-mono text-[10px] ${VELOCITY_TIER_META[row.velocity_tier].classes}`}
+                          >
+                            {row.ml_daily_burn_rate.toFixed(1)} u/d ·{' '}
+                            {VELOCITY_TIER_META[row.velocity_tier].syncLabel}
+                          </span>
                         </p>
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
+                      <td className="px-3 py-2.5">
                         <span
-                          className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.classes}`}
+                          className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${badge.classes}`}
                         >
                           {badge.label}
                         </span>
+                        <p className="mt-0.5 text-[10px] text-zinc-400">
+                          {row.purchase_timing_label}
+                        </p>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-zinc-300 tabular-nums">
                         {row.days_to_departure}d
@@ -500,6 +584,14 @@ export function DecisionRadarView({
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-medium text-zinc-100 tabular-nums">
                         {formatInteger(row.recommended_units)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                        <span className="font-medium text-emerald-400">
+                          {formatCurrency(row.recommended_selling_price)}
+                        </span>
+                        <span className="block text-[10px] text-zinc-500">
+                          Buy {formatCurrency(row.wholesale_cost)}
+                        </span>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-zinc-200 tabular-nums">
                         {formatCurrency(row.capital_allocated)}

@@ -10,9 +10,36 @@ SIGNAL_UPLIFT_MAP = {
     "ENTERTAINMENT": 0.10,
     "SEASONAL": 0.06,
     "BUSINESS_EXPO": 0.05,
+    "VISA_CORRIDOR": 0.15,
+    "FESTIVAL_MUHURAT": 0.12,
     "WEATHER_RISK": -0.18,
     "PRICE_FRICTION": 0.0,
 }
+
+
+def _classify_abc_xyz(
+    uncensored_demand: float,
+    unit_margin: float,
+    net_base: float,
+    sigma_net: float,
+) -> tuple[str, str]:
+    """Segments SKUs by margin contribution (A/B/C) and demand volatility CV (X/Y/Z)."""
+    margin_potential = uncensored_demand * max(0.0, unit_margin)
+    if margin_potential >= 20000.0:
+        abc = "A"
+    elif margin_potential >= 7000.0:
+        abc = "B"
+    else:
+        abc = "C"
+
+    cv = sigma_net / max(net_base, 1.0)
+    if cv <= 0.18:
+        xyz = "X"
+    elif cv <= 0.35:
+        xyz = "Y"
+    else:
+        xyz = "Z"
+    return f"{abc}{xyz}", xyz
 
 
 def classify_travel_period(travel_window: str) -> str:
@@ -155,6 +182,19 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         opp_score = round(float(np.clip(raw_score, 0.0, 99.0)), 1)
 
     markup_pct = round(((rec_price - eff_wholesale_cost) / eff_wholesale_cost) * 100.0, 1)
+    abc_xyz_class, xyz_class = _classify_abc_xyz(
+        uncensored_demand, rec_price - eff_wholesale_cost, net_base, sigma_net
+    )
+    rate_lock_days_left = max(0, sku.days_to_departure - sku.wash_cutoff_days)
+    cv = sigma_net / max(net_base, 1.0)
+    overbook_buffer_pct = (
+        0.0
+        if (regime == L2BRegime.PRICE_FRICTION or is_distress)
+        else round(float(np.clip(eff_cancel * 100.0 * (1.0 - min(0.75, cv)), 0.0, 18.0)), 1)
+    )
+    channel_ringfence_status = (
+        "RING_FENCED_FLEX_WASH" if (is_wash_active and eff_salvage > 0) else "RING_FENCED_FIRM"
+    )
 
     return {
         "travel_period": classify_travel_period(sku.travel_window),
@@ -166,6 +206,9 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         "uncensored_demand": round(uncensored_demand, 1),
         "net_demand": expected_demand_mean,
         "scenarios": scenarios,
+        "demand_p10": round(scenarios[0], 1),
+        "demand_p50": round(scenarios[1], 1),
+        "demand_p90": round(scenarios[2], 1),
         "sigma_net": sigma_net,
         "rec_price": round(float(rec_price), 2),
         "markup_pct": markup_pct,
@@ -181,4 +224,9 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         "trend_uplift_pct": round(trend_uplift * 100.0, 1),
         "signal_uplift_pct": round(signal_uplift * 100.0, 1),
         "forecast_trajectory": forecast_trajectory,
+        "abc_xyz_class": abc_xyz_class,
+        "xyz_class": xyz_class,
+        "rate_lock_days_left": rate_lock_days_left,
+        "overbook_buffer_pct": overbook_buffer_pct,
+        "channel_ringfence_status": channel_ringfence_status,
     }

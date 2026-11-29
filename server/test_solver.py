@@ -17,6 +17,7 @@ from app.schemas import (
     InventorySKU,
     L2BRegime,
     OptimizationRequest,
+    VelocityTier,
     WashClauseSimRequest,
 )
 from main import app
@@ -216,6 +217,50 @@ def test_forecast_periods_timing_cost_shock_and_supplier_api():
     print("  [PASS] Forecast trajectory, period filter, cost shock, timing & supplier API verified.")
 
 
+def test_enterprise_failure_mode_guards():
+    print("\n>>> Running Test 11: Quantiles (P10/P50/P90), ABC-XYZ, Rate-Lock & Overbooking Guards...")
+    resp = optimize_inventory(OptimizationRequest(budget=250000.0), get_seed_inventory())
+    assert resp.mirage_capital_saved_usd >= 0.0
+    assert resp.buffer_hoarding_avoided_usd >= 0.0
+    for item in resp.allocations:
+        assert item.demand_p10 <= item.demand_p50 <= item.demand_p90
+        assert len(item.abc_xyz_class) == 2
+        assert item.abc_xyz_class[0] in ("A", "B", "C")
+        assert item.abc_xyz_class[1] in ("X", "Y", "Z")
+        assert item.rate_lock_days_left >= 0
+        assert 0.0 <= item.overbook_buffer_pct <= 18.0
+        assert item.channel_ringfence_status in ("RING_FENCED_FLEX_WASH", "RING_FENCED_FIRM")
+    print("  [PASS] Quantile bounds, ABC-XYZ segmentation, overbooking & ring-fence checks verified.")
+
+
+def test_ml_velocity_and_warehouse_sync_cadence():
+    print("\n>>> Running Test 12: Ridge ML Velocity Scoring & Adaptive Warehouse Sync Cadence...")
+    resp = optimize_inventory(OptimizationRequest(budget=250000.0), get_seed_inventory())
+    assert 0.0 <= resp.ml_model_r2 <= 1.0
+    assert resp.ml_hot_sku_count >= 1
+    expected_minutes = {
+        VelocityTier.HOT_FAST_BURN: 5,
+        VelocityTier.WARM_STEADY: 60,
+        VelocityTier.SLOW_BATCH: 1440,
+        VelocityTier.COLD_DORMANT: 10080,
+    }
+    for item in resp.allocations:
+        assert not np.isnan(item.ml_daily_burn_rate) and item.ml_daily_burn_rate >= 0.0
+        assert not np.isnan(item.days_of_supply) and item.days_of_supply >= 0.0
+        assert 0.0 <= item.order_request_pressure_score <= 100.0
+        assert item.warehouse_sync_minutes == expected_minutes[item.velocity_tier]
+    mle = next(a for a in resp.allocations if a.sku_id == "MLE-HTL-03")
+    assert mle.velocity_tier == VelocityTier.COLD_DORMANT
+    assert mle.warehouse_sync_minutes == 10080
+
+    sup = client.post("/api/v1/supplier-integration/payload", json={"budget": 250000.0})
+    assert sup.status_code == 200
+    notices = sup.json()["warehouse_sync_notices"]
+    assert len(notices) == len(resp.allocations)
+    assert notices[0]["warehouse_sync_minutes"] <= notices[-1]["warehouse_sync_minutes"]
+    print(f"  [PASS] ML Velocity (R2={resp.ml_model_r2:.2f}, Hot={resp.ml_hot_sku_count}) & adaptive sync verified.")
+
+
 if __name__ == "__main__":
     print("=================================================================")
     print("   TBO FORWARD MATHEMATICAL OPTIMIZATION CORE TEST HARNESS       ")
@@ -231,6 +276,8 @@ if __name__ == "__main__":
         test_wash_clause_simulation_and_404()
         test_locked_lots_custom_markup_and_csv_security()
         test_forecast_periods_timing_cost_shock_and_supplier_api()
+        test_enterprise_failure_mode_guards()
+        test_ml_velocity_and_warehouse_sync_cadence()
         print("\n=================================================================")
         print("   ALL 10 RED-TEAM TEST SUITES PASSED FLAWLESSLY (100% GREEN)    ")
         print("=================================================================")

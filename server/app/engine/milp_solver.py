@@ -6,6 +6,7 @@ import numpy as np
 from scipy.optimize import LinearConstraint, linprog, milp
 
 from app.engine.forecaster import SCENARIO_WEIGHTS, classify_travel_period, evaluate_sku_parameters
+from app.engine.velocity_ml import score_portfolio_velocity
 from app.schemas import (
     ActionSignal,
     AllocationLineItem,
@@ -14,6 +15,7 @@ from app.schemas import (
     L2BRegime,
     OptimizationRequest,
     OptimizationResponse,
+    VelocityTier,
 )
 
 
@@ -113,6 +115,9 @@ def run_milp_solver(
         else:
             if p["is_distress"] or p["regime"] == L2BRegime.PRICE_FRICTION:
                 max_cap = 0
+            elif p["xyz_class"] == "Z" and not p["is_wash_active"]:
+                # Prevent unhedged Z-class buffer hoarding past supplier wash cutoff (SCOT / Faber guard)
+                max_cap = min(sku.physical_capacity, int(math.ceil(p["scenarios"][1])))
             else:
                 max_cap = min(sku.physical_capacity, int(math.ceil(p["scenarios"][2])))
 
@@ -247,12 +252,13 @@ def run_naive_greedy_baseline(
 ):
     """Simulates manual historical-bookings greedy buying against identical stochastic demand."""
     if sum(s.historical_bookings for s in raw_skus) == 0 or req.budget <= 0:
-        return 0.0, 0.0, 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
     allocated_cash = 0.0
     total_profit = 0.0
     spoilage_total = 0.0
     mirage_wasted = 0.0
+    hoarding_risk_capital = 0.0
 
     sorted_items = sorted(
         zip(raw_skus, params), key=lambda item: item[0].historical_bookings, reverse=True
@@ -279,12 +285,14 @@ def run_naive_greedy_baseline(
 
         if p["regime"] == L2BRegime.PRICE_FRICTION:
             mirage_wasted += cap
+        if p["xyz_class"] == "Z" or p["is_distress"] or not p["is_wash_active"]:
+            hoarding_risk_capital += cap
 
         total_profit += profit
         spoilage_total += spoilage
 
     roi = (total_profit / allocated_cash * 100.0) if allocated_cash > 0 else 0.0
-    return allocated_cash, total_profit, roi, spoilage_total, mirage_wasted
+    return allocated_cash, total_profit, roi, spoilage_total, mirage_wasted, hoarding_risk_capital
 
 
 def optimize_inventory(
@@ -328,6 +336,10 @@ def optimize_inventory(
         )
 
     params = [evaluate_sku_parameters(sku, req) for sku in raw_skus]
+    velocity_metrics, ml_model_r2 = score_portfolio_velocity(raw_skus, params)
+    ml_hot_sku_count = sum(
+        1 for v in velocity_metrics if v["velocity_tier"] == VelocityTier.HOT_FAST_BURN
+    )
     x_sol, exp_sales, exp_spoilage, shadow_price, solver_success = run_milp_solver(
         raw_skus, req, params
     )
@@ -339,11 +351,14 @@ def optimize_inventory(
     total_var = 0.0
     total_bookable_units = 0
     recovered_stockout_units = 0
+    milp_z_risk_capital = 0.0
 
-    for i, (sku, p) in enumerate(zip(raw_skus, params)):
+    for i, (sku, p, vel) in enumerate(zip(raw_skus, params, velocity_metrics)):
         eff_cost = p["eff_wholesale_cost"]
         units = int(x_sol[i])
         cap = round(units * eff_cost, 2)
+        if units > 0 and (p["xyz_class"] == "Z" or p["is_distress"] or not p["is_wash_active"]):
+            milp_z_risk_capital += cap
         expected_sold = float(exp_sales[i])
         net_spoil_cost = round(float(exp_spoilage[i]), 2)
         net_profit = round(expected_sold * (p["rec_price"] - eff_cost) - net_spoil_cost, 2)
@@ -402,6 +417,9 @@ def optimize_inventory(
                 trend_uplift_pct=p["trend_uplift_pct"],
                 signal_uplift_pct=p["signal_uplift_pct"],
                 forecast_trajectory=p["forecast_trajectory"],
+                demand_p10=p["demand_p10"],
+                demand_p50=p["demand_p50"],
+                demand_p90=p["demand_p90"],
                 expected_net_profit=net_profit,
                 expected_roi_pct=roi_pct,
                 spoilage_risk_cost=net_spoil_cost,
@@ -421,6 +439,17 @@ def optimize_inventory(
                 is_distress_risk=p["is_distress"],
                 is_locked=sku.sku_id in locked_map,
                 correlated_sku_id=sku.correlated_sku_id,
+                abc_xyz_class=p["abc_xyz_class"],
+                rate_lock_days_left=p["rate_lock_days_left"],
+                overbook_buffer_pct=p["overbook_buffer_pct"],
+                channel_ringfence_status=p["channel_ringfence_status"],
+                ml_daily_burn_rate=vel["ml_daily_burn_rate"],
+                days_of_supply=vel["days_of_supply"],
+                ml_velocity_zscore=vel["ml_velocity_zscore"],
+                order_request_pressure_score=vel["order_request_pressure_score"],
+                velocity_tier=vel["velocity_tier"],
+                warehouse_sync_cadence=vel["warehouse_sync_cadence"],
+                warehouse_sync_minutes=vel["warehouse_sync_minutes"],
             )
         )
 
@@ -434,10 +463,17 @@ def optimize_inventory(
         else 0.0
     )
 
-    naive_alloc, naive_prof, naive_roi, naive_spoil, naive_mirage = run_naive_greedy_baseline(
-        raw_skus, req, params
-    )
+    (
+        naive_alloc,
+        naive_prof,
+        naive_roi,
+        naive_spoil,
+        naive_mirage,
+        naive_hoarding_cap,
+    ) = run_naive_greedy_baseline(raw_skus, req, params)
     alpha_pct = round(portfolio_roi - naive_roi, 2) if total_allocated > 0 else 0.0
+    buffer_hoarding_avoided = round(max(0.0, naive_hoarding_cap - milp_z_risk_capital), 2)
+    mirage_capital_saved = round(naive_mirage, 2)
 
     benchmark_data = {
         "tbo_meridian_milp": BenchmarkComparison(
@@ -483,5 +519,9 @@ def optimize_inventory(
         recovered_stockout_units=recovered_stockout_units,
         available_travel_periods=available_periods,
         dataset_name=dataset_name,
+        buffer_hoarding_avoided_usd=buffer_hoarding_avoided,
+        mirage_capital_saved_usd=mirage_capital_saved,
+        ml_hot_sku_count=ml_hot_sku_count,
+        ml_model_r2=ml_model_r2,
         benchmark=benchmark_data,
     )

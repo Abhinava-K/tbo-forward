@@ -261,6 +261,7 @@ export function App() {
                 <AnalyticsView
                   data={optData}
                   maxDestinationCap={params.max_destination_concentration}
+                  onSelectSku={setSelectedSkuId}
                 />
               )}
             </>
