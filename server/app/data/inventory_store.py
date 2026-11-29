@@ -1,12 +1,16 @@
-"""Seed inventory dataset, active store state, and CSV import/export utilities."""
+"""Seed inventory dataset, active store state, and hardened CSV import/export utilities."""
 
 import csv
 import io
+import re
 from typing import List
 
 from app.schemas import AssetType, InventorySKU
 
 DEFAULT_DATASET_NAME = "Q4-Q1 Winter Benchmark Suite"
+MAX_CSV_BYTES = 2_000_000
+MAX_CSV_SKUS = 500
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 REQUIRED_CSV_COLUMNS = {
     "sku_id",
@@ -28,6 +32,20 @@ REQUIRED_CSV_COLUMNS = {
     "min_lot_size",
     "price_elasticity",
 }
+
+
+def sanitize_filename(filename: str) -> str:
+    """Strips directory segments and unsafe characters from user-supplied filenames."""
+    base = filename.replace("\\", "/").split("/")[-1]
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base).strip("._")
+    return (cleaned or "custom_inventory.csv")[:80]
+
+
+def _neutralize_csv_cell(value: object) -> object:
+    """Prevents spreadsheet formula injection when exporting CSV cells."""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
 
 
 def get_seed_inventory() -> List[InventorySKU]:
@@ -259,7 +277,7 @@ def get_active_dataset_name() -> str:
 def set_active_inventory(skus: List[InventorySKU], dataset_name: str) -> None:
     global _ACTIVE_INVENTORY, _ACTIVE_DATASET_NAME
     _ACTIVE_INVENTORY = list(skus)
-    _ACTIVE_DATASET_NAME = dataset_name
+    _ACTIVE_DATASET_NAME = sanitize_filename(dataset_name) if dataset_name != DEFAULT_DATASET_NAME else dataset_name
 
 
 def reset_active_inventory() -> tuple[int, str]:
@@ -274,16 +292,18 @@ def build_template_csv() -> str:
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
     for sku in get_seed_inventory():
-        row = sku.model_dump()
+        row = {k: _neutralize_csv_cell(v) for k, v in sku.model_dump().items()}
         row["asset_type"] = sku.asset_type.value
         writer.writerow(row)
     return output.getvalue()
 
 
 def parse_inventory_csv(csv_content: str) -> List[InventorySKU]:
-    """Parses and validates uploaded CSV text into InventorySKU models."""
+    """Parses and validates uploaded CSV text into InventorySKU models with size/row bounds."""
     if not csv_content.strip():
         raise ValueError("Uploaded CSV content is empty.")
+    if len(csv_content.encode("utf-8")) > MAX_CSV_BYTES:
+        raise ValueError("Uploaded CSV exceeds 2 MB limit.")
 
     reader = csv.DictReader(io.StringIO(csv_content.strip()))
     if not reader.fieldnames:
@@ -294,13 +314,20 @@ def parse_inventory_csv(csv_content: str) -> List[InventorySKU]:
         raise ValueError(f"CSV missing required columns: {', '.join(sorted(missing))}")
 
     parsed: List[InventorySKU] = []
+    seen_ids: set[str] = set()
     for idx, raw_row in enumerate(reader, start=2):
+        if len(parsed) >= MAX_CSV_SKUS:
+            raise ValueError(f"CSV exceeds maximum supported limit of {MAX_CSV_SKUS} SKUs.")
         row = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw_row.items() if k}
         try:
+            sku_id = row["sku_id"]
+            if sku_id in seen_ids:
+                raise ValueError(f"Duplicate sku_id '{sku_id}'.")
+            seen_ids.add(sku_id)
             sold_out_val = str(row.get("was_sold_out", "false")).lower() in ("true", "1", "yes")
             parsed.append(
                 InventorySKU(
-                    sku_id=row["sku_id"],
+                    sku_id=sku_id,
                     name=row["name"],
                     destination=row["destination"],
                     asset_type=AssetType(row["asset_type"].upper()),

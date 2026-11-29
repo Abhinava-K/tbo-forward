@@ -1,5 +1,7 @@
 export type AssetType = 'HOTEL' | 'FLIGHT';
 
+export type ActiveStep = 'data' | 'radar' | 'analytics';
+
 export type L2BRegime = 'TRUE_SUPPLY_SHORTAGE' | 'PRICE_FRICTION_MIRAGE' | 'STABLE_CONVERSION';
 
 export type ActionSignal =
@@ -9,32 +11,11 @@ export type ActionSignal =
   | 'UNPROFITABLE_RISK'
   | 'DISTRESS_LIQUIDATION_ALERT';
 
-export interface InventorySKU {
-  sku_id: string;
-  name: string;
-  destination: string;
-  asset_type: AssetType;
-  travel_window: string;
-  days_to_departure: number;
-  wholesale_cost: number;
-  current_market_price: number;
-  historical_bookings: number;
-  search_volume: number;
-  baseline_l2b: number;
-  was_sold_out: boolean;
-  post_sellout_searches: number;
-  cancellation_rate: number;
-  demand_std_dev: number;
-  physical_capacity: number;
-  min_lot_size: number;
-  price_elasticity: number;
-  external_signal: string;
-  external_signal_category: string;
-  current_pacing_pct: number;
-  wash_cutoff_days: number;
-  wash_salvage_rate: number;
-  correlated_sku_id?: string | null;
-}
+export type AsyncState<T> =
+  | { status: 'idle' }
+  | { status: 'loading'; previous?: T }
+  | { status: 'error'; message: string; previous?: T }
+  | { status: 'success'; data: T };
 
 export interface AllocationLineItem {
   sku_id: string;
@@ -125,6 +106,13 @@ export interface OptimizationRequest {
   custom_markups?: Record<string, number>;
   enforce_min_lots?: boolean;
   couple_corridors?: boolean;
+}
+
+export interface WashClauseParams {
+  contract_a_discount_pct: number;
+  contract_b_discount_pct: number;
+  contract_b_wash_refund_pct: number;
+  contract_b_cutoff_days: number;
 }
 
 export interface WashClauseSimRequest {

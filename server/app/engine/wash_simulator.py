@@ -1,10 +1,8 @@
-"""Newsvendor Critical Fractile Wash-Clause Contract Simulator."""
+"""Pure Newsvendor Critical Fractile Wash-Clause Contract Simulator."""
 
-from fastapi import HTTPException
 import numpy as np
 from scipy.stats import norm
 
-from app.data.inventory_store import get_active_inventory
 from app.engine.forecaster import evaluate_sku_parameters
 from app.schemas import (
     InventorySKU,
@@ -55,15 +53,8 @@ def _evaluate_newsvendor_contract(
     return units, round(profit, 2), round(spoilage, 2), round(roi, 2)
 
 
-def simulate_wash_clause(req: WashClauseSimRequest) -> WashClauseSimResponse:
+def simulate_wash_clause(sku: InventorySKU, req: WashClauseSimRequest) -> WashClauseSimResponse:
     """Compares Contract A (deep discount, no wash) vs Contract B (moderate discount, flexible wash)."""
-    skus = {s.sku_id: s for s in get_active_inventory()}
-    if req.sku_id not in skus:
-        raise HTTPException(
-            status_code=404, detail=f"SKU '{req.sku_id}' not found in active inventory."
-        )
-    sku = skus[req.sku_id]
-
     p = evaluate_sku_parameters(sku, OptimizationRequest(cancellation_shock=req.cancellation_shock))
     mu = p["net_demand"]
     uncertainty_mult = (

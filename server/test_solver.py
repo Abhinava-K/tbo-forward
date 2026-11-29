@@ -1,6 +1,6 @@
 """
 Unit Tests and Red-Team Edge Case Failsafe Suite
-TBO Meridian - Mathematical Optimization Core
+TBO Forward - Mathematical Optimization Core
 """
 
 import sys
@@ -27,7 +27,7 @@ client = TestClient(app)
 def test_standard_optimization():
     print(">>> Running Test 1: Standard $250,000 Optimization...")
     req = OptimizationRequest(budget=250000.0, risk_aversion=0.5, max_destination_concentration=0.40)
-    resp = optimize_inventory(req)
+    resp = optimize_inventory(req, get_seed_inventory(), "Benchmark")
 
     assert resp.status == "OPTIMAL", f"Expected OPTIMAL, got {resp.status}"
     assert resp.total_allocated <= req.budget, f"Budget overrun: {resp.total_allocated} > {req.budget}"
@@ -38,51 +38,52 @@ def test_standard_optimization():
 
     mle = next((a for a in resp.allocations if a.sku_id == "MLE-HTL-03"), None)
     assert mle is not None, "Maldives SKU not found in allocations"
-    assert mle.l2b_regime == L2BRegime.PRICE_FRICTION, f"Expected PRICE_FRICTION, got {mle.l2b_regime}"
-    assert mle.action_signal == ActionSignal.NEGOTIATE, f"Expected NEGOTIATE, got {mle.action_signal}"
-    assert mle.recommended_units == 0, f"Maldives should receive 0 units, got {mle.recommended_units}"
+    assert mle.l2b_regime == L2BRegime.PRICE_FRICTION
+    assert mle.action_signal == ActionSignal.NEGOTIATE
+    assert mle.recommended_units == 0
 
-    print(f"  [PASS] Standard $250k: Allocated ${resp.total_allocated:,.2f} | Units: {resp.total_bookable_units} | Profit: ${resp.expected_portfolio_profit:,.2f}")
+    print(f"  [PASS] Standard $250k: Allocated ${resp.total_allocated:,.2f} | Units: {resp.total_bookable_units}")
 
 
 def test_micro_budget_fuzz():
     print("\n>>> Running Test 2: The $12 Micro-Budget Fuzz Test...")
     req = OptimizationRequest(budget=12.0, risk_aversion=0.5)
-    resp = optimize_inventory(req)
+    resp = optimize_inventory(req, get_seed_inventory(), "Benchmark")
 
-    assert resp.status == "BELOW_MIN_UNIT_THRESHOLD", f"Expected BELOW_MIN_UNIT_THRESHOLD, got {resp.status}"
-    assert resp.total_allocated == 0.0, f"Expected 0 allocated, got {resp.total_allocated}"
-    assert resp.unallocated_cash == 12.0, f"Expected 12 unallocated, got {resp.unallocated_cash}"
-    assert not np.isnan(resp.portfolio_roi_pct), "ROI must not be NaN"
-    assert not np.isnan(resp.expected_portfolio_profit), "Profit must not be NaN"
-    print("  [PASS] $12 Micro-Budget: Handled gracefully with zero NaNs and full cash preservation.")
+    assert resp.status == "BELOW_MIN_UNIT_THRESHOLD"
+    assert resp.total_allocated == 0.0
+    assert resp.unallocated_cash == 12.0
+    assert not np.isnan(resp.portfolio_roi_pct)
+    assert not np.isnan(resp.expected_portfolio_profit)
+    print("  [PASS] $12 Micro-Budget: Handled gracefully with zero NaNs.")
 
 
 def test_cancellation_shock_and_distress_exclusion():
     print("\n>>> Running Test 3: Monsoon Shock (+35%) & Distress Exclusion...")
-    req_shock = OptimizationRequest(
-        budget=250000.0, risk_aversion=1.5, max_destination_concentration=0.30, cancellation_shock=0.35
+    skus = get_seed_inventory()
+    resp_shock = optimize_inventory(
+        OptimizationRequest(budget=250000.0, risk_aversion=1.5, max_destination_concentration=0.30, cancellation_shock=0.35),
+        skus,
     )
-    resp_shock = optimize_inventory(req_shock)
     assert resp_shock.status == "OPTIMAL"
-
     for a in resp_shock.allocations:
         if a.action_signal == ActionSignal.LIQUIDATE:
-            assert a.recommended_units == 0, f"Distress SKU {a.sku_id} received {a.recommended_units} units!"
+            assert a.recommended_units == 0
 
     resp_pres = optimize_inventory(
-        OptimizationRequest(budget=80000.0, risk_aversion=1.8, max_destination_concentration=0.25, cancellation_shock=0.10)
+        OptimizationRequest(budget=80000.0, risk_aversion=1.8, max_destination_concentration=0.25, cancellation_shock=0.10),
+        skus,
     )
     for a in resp_pres.allocations:
         if a.action_signal == ActionSignal.LIQUIDATE:
-            assert a.recommended_units == 0, f"Preservation preset bought distress SKU {a.sku_id}"
-    print("  [PASS] Distress SKUs strictly receive 0 new pre-buy units across stress & preservation presets.")
+            assert a.recommended_units == 0
+    print("  [PASS] Distress SKUs strictly receive 0 new pre-buy units.")
 
 
 def test_destination_concentration():
     print("\n>>> Running Test 4: Destination Concentration Cap Enforcement (Max 40%)...")
     req = OptimizationRequest(budget=300000.0, max_destination_concentration=0.40)
-    resp = optimize_inventory(req)
+    resp = optimize_inventory(req, get_seed_inventory())
 
     dest_totals = {}
     for a in resp.allocations:
@@ -91,30 +92,29 @@ def test_destination_concentration():
     max_allowed = req.budget * req.max_destination_concentration
     for dest, total in dest_totals.items():
         assert total <= max_allowed + 1.0, f"Destination {dest} exceeded cap: ${total} > ${max_allowed}"
-    print("  [PASS] Destination Concentration Caps: All cities strictly within 40% cap.")
+    print("  [PASS] Destination Concentration Caps enforced.")
 
 
 def test_integrality_and_min_lot_size():
     print("\n>>> Running Test 5: Integer & Minimum Lot Size Enforcement...")
+    skus = get_seed_inventory()
     for budget in [15000.0, 80000.0, 250000.0, 500000.0]:
-        resp = optimize_inventory(OptimizationRequest(budget=budget))
+        resp = optimize_inventory(OptimizationRequest(budget=budget), skus)
         for a in resp.allocations:
             assert isinstance(a.recommended_units, int) and a.recommended_units >= 0
-            assert a.recommended_units == 0 or a.recommended_units >= a.min_lot_size, (
-                f"Budget {budget}: {a.sku_id} got {a.recommended_units} < min_lot_size {a.min_lot_size}"
-            )
-    print("  [PASS] Integrality & Min-Lot Size: 100% of active SKUs respect supplier min_lot_size.")
+            assert a.recommended_units == 0 or a.recommended_units >= a.min_lot_size
+    print("  [PASS] Integrality & Min-Lot Size verified.")
 
 
 def test_corridor_coupling():
     print("\n>>> Running Test 6: Dubai Corridor Package Coupling...")
-    resp = optimize_inventory(OptimizationRequest(budget=250000.0))
+    resp = optimize_inventory(OptimizationRequest(budget=250000.0), get_seed_inventory())
     dxb_h = next(a for a in resp.allocations if a.sku_id == "DXB-HTL-01")
     dxb_f = next(a for a in resp.allocations if a.sku_id == "DXB-FLT-02")
     assert dxb_h.recommended_units > 0 and dxb_f.recommended_units > 0
     ratio = max(dxb_h.recommended_units, dxb_f.recommended_units) / min(dxb_h.recommended_units, dxb_f.recommended_units)
-    assert ratio <= 2.51, f"Dubai Hotel/Flight ratio {ratio:.2f} exceeded 2.5x coupling bound"
-    print(f"  [PASS] Corridor Coupling: DXB-HTL-01={dxb_h.recommended_units}, DXB-FLT-02={dxb_f.recommended_units} (ratio={ratio:.2f}x)")
+    assert ratio <= 2.51
+    print(f"  [PASS] Corridor Coupling verified (ratio={ratio:.2f}x).")
 
 
 def test_zero_division_guard():
@@ -145,31 +145,32 @@ def test_zero_division_guard():
         wash_salvage_rate=0.75,
         correlated_sku_id=None,
     )
-    req = OptimizationRequest(budget=10000.0)
-    res = evaluate_sku_parameters(zero_sku, req)
+    res = evaluate_sku_parameters(zero_sku, OptimizationRequest(budget=10000.0))
     assert not np.isnan(res["l2b_actual"])
     assert not np.isnan(res["rec_price"])
     assert res["is_wash_active"] is False and res["eff_salvage"] == 0.0
     assert len(res["forecast_trajectory"]) == 4
-    print("  [PASS] Zero-Division & Expired Wash Cutoff: Handled safely.")
+    print("  [PASS] Zero-Division & Expired Wash Cutoff verified.")
 
 
 def test_wash_clause_simulation_and_404():
     print("\n>>> Running Test 8: Newsvendor Wash-Clause Simulation & Unknown SKU 404...")
-    resp_mle = simulate_wash_clause(WashClauseSimRequest(sku_id="MLE-HTL-03"))
+    skus = {s.sku_id: s for s in get_seed_inventory()}
+    resp_mle = simulate_wash_clause(skus["MLE-HTL-03"], WashClauseSimRequest(sku_id="MLE-HTL-03"))
     assert resp_mle.recommended_contract == "CONTRACT_B_FLEXIBLE_WASH"
-    resp_dxb = simulate_wash_clause(WashClauseSimRequest(sku_id="DXB-HTL-01"))
+    resp_dxb = simulate_wash_clause(skus["DXB-HTL-01"], WashClauseSimRequest(sku_id="DXB-HTL-01"))
     assert resp_dxb.recommended_contract == "CONTRACT_A_DEEP_DISCOUNT"
 
     r404 = client.post("/api/v1/simulate-wash-clause", json={"sku_id": "NONEXISTENT-999"})
     assert r404.status_code == 404
-    print("  [PASS] Wash Clause differentiates Contract A vs B and enforces HTTP 404 on unknown SKU.")
+    print("  [PASS] Wash Clause differentiates Contract A vs B and returns 404 on unknown SKU.")
 
 
-def test_locked_lots_custom_markup_and_csv_roundtrip():
-    print("\n>>> Running Test 9: Locked Lots, Custom Markup Elasticity & CSV Roundtrip...")
+def test_locked_lots_custom_markup_and_csv_security():
+    print("\n>>> Running Test 9: Locked Lots, Custom Markup & Hardened CSV Roundtrip...")
     resp_locked = optimize_inventory(
-        OptimizationRequest(budget=250000.0, locked_lots={"LON-FLT-07": 15}, custom_markups={"GOI-HTL-05": 40.0})
+        OptimizationRequest(budget=250000.0, locked_lots={"LON-FLT-07": 15}, custom_markups={"GOI-HTL-05": 40.0}),
+        get_seed_inventory(),
     )
     lon = next(a for a in resp_locked.allocations if a.sku_id == "LON-FLT-07")
     goi = next(a for a in resp_locked.allocations if a.sku_id == "GOI-HTL-05")
@@ -180,27 +181,30 @@ def test_locked_lots_custom_markup_and_csv_roundtrip():
     assert tmpl.status_code == 200
     up = client.post(
         "/api/v1/inventory/upload-csv",
-        json={"csv_content": tmpl.text, "filename": "roundtrip.csv"},
+        json={"csv_content": tmpl.text, "filename": "../../evil/roundtrip.csv"},
     )
-    assert up.status_code == 200 and up.json()["count"] == len(get_seed_inventory())
+    assert up.status_code == 200 and up.json()["dataset_name"] == "roundtrip.csv"
     rst = client.post("/api/v1/inventory/reset")
     assert rst.status_code == 200 and rst.json()["count"] == len(get_seed_inventory())
-    print("  [PASS] Locked lots, markup elasticity, and CSV upload/reset roundtrip verified.")
+    print("  [PASS] Locked lots, markup elasticity & CSV path sanitization verified.")
 
 
 def test_forecast_periods_timing_cost_shock_and_supplier_api():
     print("\n>>> Running Test 10: Forecast Uplift, Travel Periods, Timing, Cost Shock & Supplier API...")
-    base = optimize_inventory(OptimizationRequest(budget=250000.0))
+    skus = get_seed_inventory()
+    base = optimize_inventory(OptimizationRequest(budget=250000.0), skus)
     goi = next(a for a in base.allocations if a.sku_id == "GOI-HTL-05")
     assert goi.signal_uplift_pct > 0 and goi.trend_uplift_pct > 0
     assert len(goi.forecast_trajectory) == 4
     assert goi.purchase_timing_status in ("BUY_NOW_WINDOW", "SCHEDULE_LATER")
 
-    peak = optimize_inventory(OptimizationRequest(budget=250000.0, travel_period_filter="Peak Holiday (Dec 15–Jan 4)"))
+    peak = optimize_inventory(
+        OptimizationRequest(budget=250000.0, travel_period_filter="Peak Holiday (Dec 15–Jan 4)"), skus
+    )
     assert len(peak.allocations) > 0
     assert all(a.travel_period == "Peak Holiday (Dec 15–Jan 4)" for a in peak.allocations)
 
-    cost_up = optimize_inventory(OptimizationRequest(budget=250000.0, supplier_cost_shock=0.20))
+    cost_up = optimize_inventory(OptimizationRequest(budget=250000.0, supplier_cost_shock=0.20), skus)
     assert cost_up.expected_portfolio_profit < base.expected_portfolio_profit
 
     sup = client.post("/api/v1/supplier-integration/payload", json={"budget": 250000.0})
@@ -214,7 +218,7 @@ def test_forecast_periods_timing_cost_shock_and_supplier_api():
 
 if __name__ == "__main__":
     print("=================================================================")
-    print("   TBO MERIDIAN MATHEMATICAL OPTIMIZATION CORE TEST HARNESS      ")
+    print("   TBO FORWARD MATHEMATICAL OPTIMIZATION CORE TEST HARNESS       ")
     print("=================================================================")
     try:
         test_standard_optimization()
@@ -225,7 +229,7 @@ if __name__ == "__main__":
         test_corridor_coupling()
         test_zero_division_guard()
         test_wash_clause_simulation_and_404()
-        test_locked_lots_custom_markup_and_csv_roundtrip()
+        test_locked_lots_custom_markup_and_csv_security()
         test_forecast_periods_timing_cost_shock_and_supplier_api()
         print("\n=================================================================")
         print("   ALL 10 RED-TEAM TEST SUITES PASSED FLAWLESSLY (100% GREEN)    ")

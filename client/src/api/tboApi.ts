@@ -1,0 +1,83 @@
+import type {
+  OptimizationRequest,
+  OptimizationResponse,
+  SupplierIntegrationPayload,
+  WashClauseSimRequest,
+  WashClauseSimResponse,
+} from '../types';
+
+const API_BASE_URLS = ['/api/v1', 'http://127.0.0.1:8000/api/v1', 'http://localhost:8000/api/v1'];
+
+export const TEMPLATE_CSV_URL = `${API_BASE_URLS[0]}/inventory/template-csv`;
+
+async function apiRequest<T>(
+  endpoint: string,
+  method: 'GET' | 'POST' = 'POST',
+  payload?: unknown,
+  signal?: AbortSignal
+): Promise<T> {
+  let lastError: unknown = null;
+
+  for (const base of API_BASE_URLS) {
+    try {
+      const res = await fetch(`${base}/${endpoint}`, {
+        method,
+        headers: payload !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+        signal,
+      });
+
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+
+      const errBody = await res.json().catch(() => null);
+      const detail = errBody?.detail ? String(errBody.detail) : `HTTP ${res.status}`;
+      if (res.status >= 400 && res.status < 500) {
+        throw new Error(detail);
+      }
+      lastError = new Error(detail);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      lastError = err;
+      if (err instanceof Error && !err.message.includes('Failed to fetch') && !err.message.startsWith('HTTP 5')) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Backend unreachable');
+}
+
+export function optimizeInventory(
+  payload: OptimizationRequest,
+  signal?: AbortSignal
+): Promise<OptimizationResponse> {
+  return apiRequest<OptimizationResponse>('optimize', 'POST', payload, signal);
+}
+
+export function simulateWashClause(
+  payload: WashClauseSimRequest,
+  signal?: AbortSignal
+): Promise<WashClauseSimResponse> {
+  return apiRequest<WashClauseSimResponse>('simulate-wash-clause', 'POST', payload, signal);
+}
+
+export function fetchSupplierPayload(
+  payload: OptimizationRequest
+): Promise<SupplierIntegrationPayload> {
+  return apiRequest<SupplierIntegrationPayload>('supplier-integration/payload', 'POST', payload);
+}
+
+export function uploadInventoryCsv(
+  csvContent: string,
+  filename: string
+): Promise<{ status: string; count: number; dataset_name: string }> {
+  return apiRequest('inventory/upload-csv', 'POST', { csv_content: csvContent, filename });
+}
+
+export function resetInventory(): Promise<{ count: number; dataset_name: string }> {
+  return apiRequest('inventory/reset', 'POST');
+}

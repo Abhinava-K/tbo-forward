@@ -1,11 +1,10 @@
-"""Stochastic 2-stage SciPy MILP solver, naive benchmark, and portfolio orchestrator."""
+"""Pure stochastic 2-stage SciPy MILP solver, naive benchmark, and portfolio orchestrator."""
 
 import math
 from typing import List, Optional
 import numpy as np
 from scipy.optimize import LinearConstraint, linprog, milp
 
-from app.data.inventory_store import get_active_dataset_name, get_active_inventory
 from app.engine.forecaster import SCENARIO_WEIGHTS, classify_travel_period, evaluate_sku_parameters
 from app.schemas import (
     ActionSignal,
@@ -32,7 +31,10 @@ def _add_concentration_constraints(
     budget: float,
 ) -> None:
     """Appends linear budget concentration caps grouped by destination or travel period."""
-    groups = set(sku.destination if group_key == "destination" else p["travel_period"] for sku, p in zip(raw_skus, params))
+    groups = {
+        sku.destination if group_key == "destination" else p["travel_period"]
+        for sku, p in zip(raw_skus, params)
+    }
     for grp in groups:
         row = np.zeros(num_vars)
         locked_spend = 0.0
@@ -126,7 +128,6 @@ def run_milp_solver(
     rhs_lb = []
     rhs_ub = []
 
-    # 1. Total Capital Budget Constraint
     budget_row = np.zeros(num_vars)
     for i, p in enumerate(params):
         budget_row[i] = p["eff_wholesale_cost"]
@@ -134,7 +135,6 @@ def run_milp_solver(
     rhs_lb.append(-np.inf)
     rhs_ub.append(req.budget)
 
-    # 2. Scenario Sales Coupling: y_{i, s} - x_i <= 0
     for i in range(n):
         for s_idx in range(3):
             row = np.zeros(num_vars)
@@ -144,7 +144,6 @@ def run_milp_solver(
             rhs_lb.append(-np.inf)
             rhs_ub.append(0.0)
 
-    # 3. Minimum Lot Size Semi-Continuous Activation
     if req.enforce_min_lots:
         for i, sku in enumerate(raw_skus):
             if sku.sku_id in locked_map or ub[i] <= 0:
@@ -164,20 +163,17 @@ def run_milp_solver(
             rhs_lb.append(-np.inf)
             rhs_ub.append(0.0)
 
-    # 4. Destination Concentration Cap
     _add_concentration_constraints(
         rows, rhs_lb, rhs_ub, num_vars, raw_skus, params, locked_map, lb,
         "destination", req.max_destination_concentration, req.budget,
     )
 
-    # 5. Travel Period Concentration Cap
     if req.max_period_concentration < 1.0:
         _add_concentration_constraints(
             rows, rhs_lb, rhs_ub, num_vars, raw_skus, params, locked_map, lb,
             "travel_period", req.max_period_concentration, req.budget,
         )
 
-    # 6. Corridor Package Coupling
     if req.couple_corridors:
         seen_pairs = set()
         for i, sku in enumerate(raw_skus):
@@ -249,7 +245,7 @@ def run_milp_solver(
 def run_naive_greedy_baseline(
     raw_skus: List[InventorySKU], req: OptimizationRequest, params: List[dict]
 ):
-    """Simulates manual historical-bookings greedy buying against the same stochastic demand."""
+    """Simulates manual historical-bookings greedy buying against identical stochastic demand."""
     if sum(s.historical_bookings for s in raw_skus) == 0 or req.budget <= 0:
         return 0.0, 0.0, 0.0, 0.0, 0.0
 
@@ -291,13 +287,15 @@ def run_naive_greedy_baseline(
     return allocated_cash, total_profit, roi, spoilage_total, mirage_wasted
 
 
-def optimize_inventory(req: OptimizationRequest) -> OptimizationResponse:
-    """End-to-end portfolio optimization service orchestrating forecasting, MILP, and benchmarking."""
-    all_skus = get_active_inventory()
-    available_periods = sorted({classify_travel_period(s.travel_window) for s in all_skus})
-    dataset_name = get_active_dataset_name()
+def optimize_inventory(
+    req: OptimizationRequest,
+    skus: List[InventorySKU],
+    dataset_name: str = "Active Portfolio",
+) -> OptimizationResponse:
+    """Stateless portfolio optimization orchestrating forecasting, MILP, and benchmarking."""
+    available_periods = sorted({classify_travel_period(s.travel_window) for s in skus})
 
-    raw_skus = all_skus
+    raw_skus = list(skus)
     if req.asset_filter:
         raw_skus = [s for s in raw_skus if s.asset_type == req.asset_filter]
     if req.travel_period_filter:
@@ -443,7 +441,7 @@ def optimize_inventory(req: OptimizationRequest) -> OptimizationResponse:
 
     benchmark_data = {
         "tbo_meridian_milp": BenchmarkComparison(
-            strategy="TBO Meridian (Stochastic MILP + Tobit)",
+            strategy="TBO Forward (Stochastic MILP + Tobit)",
             total_allocated=round(total_allocated, 2),
             expected_profit=round(total_profit, 2),
             expected_roi_pct=portfolio_roi,
