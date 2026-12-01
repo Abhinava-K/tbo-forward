@@ -336,7 +336,7 @@ def optimize_inventory(
         )
 
     params = [evaluate_sku_parameters(sku, req) for sku in raw_skus]
-    velocity_metrics, ml_model_r2 = score_portfolio_velocity(raw_skus, params)
+    velocity_metrics, ml_model_r2, ml_model_wape_pct = score_portfolio_velocity(raw_skus, params)
     ml_hot_sku_count = sum(
         1 for v in velocity_metrics if v["velocity_tier"] == VelocityTier.HOT_FAST_BURN
     )
@@ -378,10 +378,8 @@ def optimize_inventory(
             signal = ActionSignal.NEGOTIATE
         elif p["is_distress"]:
             signal = ActionSignal.LIQUIDATE
-        elif units >= sku.min_lot_size and sku.current_pacing_pct >= 1.00:
-            signal = ActionSignal.BUY_NOW
         elif units >= 1:
-            signal = ActionSignal.WAIT
+            signal = ActionSignal.BUY_NOW
         else:
             signal = ActionSignal.SKIP
 
@@ -448,8 +446,8 @@ def optimize_inventory(
                 ml_velocity_zscore=vel["ml_velocity_zscore"],
                 order_request_pressure_score=vel["order_request_pressure_score"],
                 velocity_tier=vel["velocity_tier"],
-                warehouse_sync_cadence=vel["warehouse_sync_cadence"],
-                warehouse_sync_minutes=vel["warehouse_sync_minutes"],
+                polling_cadence=vel["polling_cadence"],
+                polling_interval_minutes=vel["polling_interval_minutes"],
             )
         )
 
@@ -523,5 +521,6 @@ def optimize_inventory(
         mirage_capital_saved_usd=mirage_capital_saved,
         ml_hot_sku_count=ml_hot_sku_count,
         ml_model_r2=ml_model_r2,
+        ml_model_wape_pct=ml_model_wape_pct,
         benchmark=benchmark_data,
     )

@@ -61,16 +61,21 @@ def _compute_purchase_timing(
     is_wash_active: bool,
     optimal_lead_days: int,
 ) -> tuple[str, str]:
-    """Determines actionable pre-buy timing relative to lead time and wash cutoff."""
+    """Determines actionable pre-buy timing relative to lead time, rate-lock and wash cutoff."""
     if regime == L2BRegime.PRICE_FRICTION:
         return "HOLD_AUDIT", "Hold — Audit Supplier Rate"
     if is_distress:
         return "PAST_WASH_URGENT", f"Urgent — Liquidate ({sku.days_to_departure}d left)"
     if not is_wash_active:
         return "PAST_WASH_URGENT", f"Urgent — Past {sku.wash_cutoff_days}d Wash Cutoff"
+    
+    rate_lock_window = max(0, sku.days_to_departure - sku.wash_cutoff_days)
+    if rate_lock_window > 0 and rate_lock_window <= 20:
+        target_buy_within = max(1, rate_lock_window - 4)
+        return "BUY_NOW_WINDOW", f"Buy within {target_buy_within}d (Before T-{sku.wash_cutoff_days}d Rate Hike)"
     if sku.days_to_departure <= optimal_lead_days + 7:
         return "BUY_NOW_WINDOW", f"Execute Now (T-{optimal_lead_days}d Window Open)"
-    wait_days = sku.days_to_departure - optimal_lead_days
+    wait_days = max(1, min(sku.days_to_departure - optimal_lead_days, rate_lock_window))
     return "SCHEDULE_LATER", f"Buy in {wait_days}d (Target T-{optimal_lead_days}d)"
 
 
@@ -128,9 +133,16 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         pacing_multiplier = 1.00
 
     optimal_price = eff_wholesale_cost * base_markup_factor * pacing_multiplier
-    clamped_price = float(
-        np.clip(optimal_price, eff_wholesale_cost * 1.08, sku.current_market_price * 1.15)
-    )
+    # TBO Travel Economics: Airlines are high-volume, thin-margin acquisition channels (~12-18% spread)
+    # whereas wholesale contracted hotels capture high-margin packaging (~28-65% spread)
+    if sku.asset_type.value == "FLIGHT":
+        clamped_price = float(
+            np.clip(optimal_price, eff_wholesale_cost * 1.10, eff_wholesale_cost * 1.18)
+        )
+    else:
+        clamped_price = float(
+            np.clip(optimal_price, eff_wholesale_cost * 1.18, sku.current_market_price * 1.15)
+        )
     if regime == L2BRegime.PRICE_FRICTION:
         clamped_price = max(eff_wholesale_cost * 1.06, sku.current_market_price * 0.92)
 

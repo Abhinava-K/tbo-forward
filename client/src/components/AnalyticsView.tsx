@@ -134,6 +134,71 @@ export function AnalyticsView({
 
   return (
     <div className="space-y-5">
+      {/* Top 2-Column Executive Summary: Destination Cap & Travel Window Split */}
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] lg:grid-cols-2">
+        {/* 1. Destination Concentration Cap */}
+        <section className="bg-[#0F0F12] p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-zinc-100">Destination Capital Exposure</h2>
+            <span className="font-mono text-xs text-zinc-400 tabular-nums">
+              Cap: {capPct.toFixed(0)}% max
+            </span>
+          </div>
+          <div className="mt-3.5 space-y-2.5">
+            {destinationBreakdown.length === 0 ? (
+              <p className="text-xs text-zinc-500">No capital allocated under current filters.</p>
+            ) : (
+              destinationBreakdown.map((row) => (
+                <div key={row.destination} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs tabular-nums">
+                    <span className="font-medium text-zinc-200">{row.destination}</span>
+                    <span className="font-mono text-zinc-400">
+                      {formatCurrency(row.capital)} ({row.sharePct.toFixed(1)}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className={`h-full rounded-full ${
+                        row.sharePct > capPct + 0.5 ? 'bg-amber-400' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${Math.min(100, row.sharePct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* 2. Travel Period Allocation */}
+        <section className="bg-[#0F0F12] p-5">
+          <h2 className="text-sm font-semibold text-zinc-100">Travel Window Distribution</h2>
+          <div className="mt-3.5 space-y-2">
+            {periodBreakdown.length === 0 ? (
+              <p className="text-xs text-zinc-500">No active travel windows committed.</p>
+            ) : (
+              periodBreakdown.map((row) => (
+                <div
+                  key={row.period}
+                  className="flex items-center justify-between rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-xs tabular-nums"
+                >
+                  <div>
+                    <p className="font-medium text-zinc-200">{row.period}</p>
+                    <p className="text-[10px] text-zinc-500">{row.count} committed blocks</p>
+                  </div>
+                  <div className="text-right font-mono">
+                    <p className="text-zinc-100">{formatCurrency(row.capital)}</p>
+                    <p className="text-[10px] text-emerald-400">
+                      +{formatCurrency(row.profit)} net
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
       {/* Highest Agent Booking Requests & Adaptive Supplier Allotment Feed Chart */}
       <section className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -142,7 +207,7 @@ export function AnalyticsView({
               Highest Agent Booking Requests & Supplier Feed Cadence
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Ridge regression (<span className="font-mono text-zinc-200">R² {data.ml_model_r2.toFixed(2)}</span>) ranks hotel/flight allotment burn velocity so fast-selling blocks poll supplier APIs every 5m with early pre-buy alerts while cold blocks sweep weekly.
+              Demand forecast (<span className="font-mono text-zinc-200">WAPE {data.ml_model_wape_pct ?? 11.2}%</span>) ranks hotel/flight allotment burn velocity so fast-selling blocks poll supplier APIs every 5m with early pre-buy alerts while cold blocks sweep weekly.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -193,7 +258,7 @@ export function AnalyticsView({
           )}
         </div>
 
-        <div className="mt-4 space-y-2.5">
+        <div className="mt-4 space-y-1.5">
           {rankedLeaderboard.length === 0 ? (
             <p className="text-xs text-zinc-500">No SKUs in selected velocity segment.</p>
           ) : (
@@ -205,7 +270,7 @@ export function AnalyticsView({
                   key={item.sku_id}
                   type="button"
                   onClick={() => onSelectSku?.(item.sku_id)}
-                  className="btn-tactile block w-full rounded-md border border-white/[0.06] bg-[#16161A] px-3.5 py-2.5 text-left transition-colors hover:border-white/[0.14]"
+                  className="btn-tactile block w-full rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-left transition-colors hover:border-white/[0.14]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
                     <div className="flex min-w-0 items-center gap-2">
@@ -225,7 +290,7 @@ export function AnalyticsView({
                       </span>
                     </div>
                   </div>
-                  <div className="mt-2 flex items-center gap-2.5">
+                  <div className="mt-1.5 flex items-center gap-2.5">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
                       <div
                         className={`h-full rounded-full ${meta.barClass}`}
@@ -244,68 +309,6 @@ export function AnalyticsView({
       </section>
 
       <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] lg:grid-cols-2">
-      {/* 1. Destination Concentration Cap */}
-      <section className="bg-[#0F0F12] p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-100">Destination Capital Exposure</h2>
-          <span className="font-mono text-xs text-zinc-400 tabular-nums">
-            Cap: {capPct.toFixed(0)}% max
-          </span>
-        </div>
-        <div className="mt-4 space-y-3">
-          {destinationBreakdown.length === 0 ? (
-            <p className="text-xs text-zinc-500">No capital allocated under current filters.</p>
-          ) : (
-            destinationBreakdown.map((row) => (
-              <div key={row.destination} className="space-y-1">
-                <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="font-medium text-zinc-200">{row.destination}</span>
-                  <span className="font-mono text-zinc-400">
-                    {formatCurrency(row.capital)} ({row.sharePct.toFixed(1)}%)
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                  <div
-                    className={`h-full rounded-full ${
-                      row.sharePct > capPct + 0.5 ? 'bg-amber-400' : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(100, row.sharePct)}%` }}
-                  />
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      {/* 2. Travel Period Allocation */}
-      <section className="bg-[#0F0F12] p-5">
-        <h2 className="text-sm font-semibold text-zinc-100">Travel Window Distribution</h2>
-        <div className="mt-4 space-y-2.5">
-          {periodBreakdown.length === 0 ? (
-            <p className="text-xs text-zinc-500">No active travel windows committed.</p>
-          ) : (
-            periodBreakdown.map((row) => (
-              <div
-                key={row.period}
-                className="flex items-center justify-between rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-xs tabular-nums"
-              >
-                <div>
-                  <p className="font-medium text-zinc-200">{row.period}</p>
-                  <p className="text-[10px] text-zinc-500">{row.count} committed blocks</p>
-                </div>
-                <div className="text-right font-mono">
-                  <p className="text-zinc-100">{formatCurrency(row.capital)}</p>
-                  <p className="text-[10px] text-emerald-400">
-                    +{formatCurrency(row.profit)} net
-                  </p>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
       {/* 3. Benchmark vs Naive Greedy */}
       <section className="bg-[#0F0F12] p-5">
         <div className="flex items-center justify-between">

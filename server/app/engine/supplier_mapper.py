@@ -6,29 +6,29 @@ from app.schemas import (
     ActionSignal,
     OptimizationResponse,
     SupplierDistressStopSale,
+    SupplierFeedSchedule,
     SupplierIntegrationPayload,
     SupplierPurchaseOrderPayload,
     SupplierRateAuditRFQ,
-    WarehouseSyncNotice,
 )
 
 
 def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierIntegrationPayload:
-    """Builds structured PO, rate-audit RFQ, distress stop-sale, and warehouse sync cadence directives."""
+    """Builds structured PO, rate-audit RFQ, distress stop-sale, and supplier feed cadence directives."""
     pos: List[SupplierPurchaseOrderPayload] = []
     rfqs: List[SupplierRateAuditRFQ] = []
     stop_sales: List[SupplierDistressStopSale] = []
-    sync_notices: List[WarehouseSyncNotice] = []
+    feed_schedules: List[SupplierFeedSchedule] = []
 
     for item in opt.allocations:
-        sync_notices.append(
-            WarehouseSyncNotice(
+        feed_schedules.append(
+            SupplierFeedSchedule(
                 sku_id=item.sku_id,
                 supplier_block_name=item.name,
                 destination=item.destination,
                 velocity_tier=item.velocity_tier,
-                warehouse_sync_cadence=item.warehouse_sync_cadence,
-                warehouse_sync_minutes=item.warehouse_sync_minutes,
+                polling_cadence=item.polling_cadence,
+                polling_interval_minutes=item.polling_interval_minutes,
                 ml_daily_burn_rate=item.ml_daily_burn_rate,
                 days_of_supply=item.days_of_supply,
                 order_request_pressure_score=item.order_request_pressure_score,
@@ -77,8 +77,8 @@ def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierInt
                 )
             )
 
-    sync_notices.sort(
-        key=lambda n: (n.warehouse_sync_minutes, -n.order_request_pressure_score)
+    feed_schedules.sort(
+        key=lambda n: (n.polling_interval_minutes, -n.order_request_pressure_score)
     )
 
     return SupplierIntegrationPayload(
@@ -88,5 +88,5 @@ def build_supplier_integration_payload(opt: OptimizationResponse) -> SupplierInt
         purchase_orders=pos,
         rate_audit_rfqs=rfqs,
         distress_stop_sales=stop_sales,
-        warehouse_sync_notices=sync_notices,
+        supplier_feed_schedules=feed_schedules,
     )

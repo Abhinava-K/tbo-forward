@@ -135,12 +135,20 @@ export function TopHeader({
 
         <button
           type="button"
-          onClick={onExportCsv}
+          onClick={onOpenSupplierModal}
           disabled={!hasData}
           className="btn-tactile inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>Export POs</span>
+          <span>Executive POs</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportCsv}
+          disabled={!hasData}
+          className="btn-tactile inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span>CSV</span>
         </button>
       </div>
     </header>

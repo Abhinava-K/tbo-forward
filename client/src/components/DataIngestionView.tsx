@@ -279,6 +279,59 @@ export function DataIngestionView({
           </div>
         </div>
         <SignalBreakdown allocations={data.allocations} />
+
+        {/* Ingested Telemetry & External Catalysts Preview */}
+        <div className="mt-6 border-t border-white/[0.06] pt-4">
+          <h3 className="mb-2.5 text-xs font-semibold text-zinc-300">
+            Ingested Signals, Sold-Out Baselines & Market Catalysts
+          </h3>
+          <div className="overflow-x-auto rounded-md border border-white/[0.08]">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.08] bg-[#16161A] text-[11px] font-medium text-zinc-400">
+                  <th className="px-3 py-2">Block / SKU</th>
+                  <th className="px-3 py-2">Travel Window</th>
+                  <th className="px-3 py-2 text-right">Historical Bookings</th>
+                  <th className="px-3 py-2 text-right">Search Traffic</th>
+                  <th className="px-3 py-2 text-right">Observed L2B</th>
+                  <th className="px-3 py-2 text-right">Lost Demand</th>
+                  <th className="px-3 py-2">External Market Catalyst</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06] tabular-nums">
+                {data.allocations.map((item) => (
+                  <tr key={item.sku_id} className="hover:bg-white/[0.02]">
+                    <td className="px-3 py-2">
+                      <span className="font-medium text-zinc-200">{item.name}</span>
+                      <span className="block font-mono text-[10px] text-zinc-500">
+                        {item.sku_id} · {item.destination} ({item.asset_type === 'FLIGHT' ? 'Flight' : 'Hotel'})
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-zinc-400">{item.travel_window}</td>
+                    <td className="px-3 py-2 text-right font-mono text-zinc-200">
+                      {formatInteger(item.historical_bookings)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-zinc-200">
+                      {formatInteger(item.search_volume)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-zinc-300">
+                      {item.l2b_ratio.toFixed(1)}x
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-emerald-400">
+                      {item.lost_demand_searches > 0 ? `+${item.lost_demand_searches} Tobit` : 'None'}
+                    </td>
+                    <td className="px-3 py-2 text-zinc-300">
+                      <span className="text-zinc-200">{item.external_signal}</span>
+                      <span className="block text-[10px] text-zinc-500">
+                        Category: {item.external_signal_category}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   );

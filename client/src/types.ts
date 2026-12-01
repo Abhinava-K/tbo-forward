@@ -79,8 +79,8 @@ export interface AllocationLineItem {
   ml_velocity_zscore: number;
   order_request_pressure_score: number;
   velocity_tier: VelocityTier;
-  warehouse_sync_cadence: string;
-  warehouse_sync_minutes: number;
+  polling_cadence: string;
+  polling_interval_minutes: number;
 }
 
 export interface BenchmarkComparison {
@@ -114,6 +114,7 @@ export interface OptimizationResponse {
   mirage_capital_saved_usd: number;
   ml_hot_sku_count: number;
   ml_model_r2: number;
+  ml_model_wape_pct: number;
   benchmark?: Record<string, BenchmarkComparison>;
 }
 
@@ -201,13 +202,13 @@ export interface SupplierIntegrationPayload {
     fire_sale_floor_rate: number;
     pacing_pct: number;
   }>;
-  warehouse_sync_notices: Array<{
+  supplier_feed_schedules: Array<{
     sku_id: string;
     supplier_block_name: string;
     destination: string;
     velocity_tier: VelocityTier;
-    warehouse_sync_cadence: string;
-    warehouse_sync_minutes: number;
+    polling_cadence: string;
+    polling_interval_minutes: number;
     ml_daily_burn_rate: number;
     days_of_supply: number;
     order_request_pressure_score: number;

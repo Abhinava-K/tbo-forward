@@ -205,8 +205,8 @@ export function SkuInspectorDrawer({
             </div>
             <p className="mt-2.5 text-[11px] text-zinc-400 tabular-nums">
               Supplier Allotment API polled every{' '}
-              <strong className="font-mono text-zinc-200">{sku.warehouse_sync_minutes}m</strong>{' '}
-              ({sku.warehouse_sync_cadence}) · Velocity z-score {sku.ml_velocity_zscore >= 0 ? '+' : ''}
+              <strong className="font-mono text-zinc-200">{sku.polling_interval_minutes}m</strong>{' '}
+              ({sku.polling_cadence}) · Velocity z-score {sku.ml_velocity_zscore >= 0 ? '+' : ''}
               {sku.ml_velocity_zscore.toFixed(2)}.
             </p>
           </div>
@@ -302,24 +302,29 @@ export function SkuInspectorDrawer({
               </div>
             </div>
 
-            <div className="mt-3 flex h-24 items-end gap-3">
-              {sku.forecast_trajectory.map((val, idx) => {
-                const heightPct = Math.max(8, (val / maxForecast) * 100);
-                return (
-                  <div key={idx} className="flex flex-1 flex-col items-center gap-1.5">
-                    <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
-                      {val.toFixed(0)}
-                    </span>
-                    <div className="flex h-14 w-full items-end rounded bg-[#0F0F12] p-1">
-                      <div
-                        className="w-full rounded-sm bg-emerald-500/80 transition-all duration-300"
-                        style={{ height: `${heightPct}%` }}
-                      />
+            <div className="mt-3">
+              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                4-Week Booking Pickup Trajectory (W1–W4)
+              </p>
+              <div className="mt-2 flex h-24 items-end gap-3">
+                {sku.forecast_trajectory.map((val, idx) => {
+                  const heightPct = Math.max(8, (val / maxForecast) * 100);
+                  return (
+                    <div key={idx} className="flex flex-1 flex-col items-center gap-1.5">
+                      <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                        {val.toFixed(0)}
+                      </span>
+                      <div className="flex h-14 w-full items-end rounded bg-[#0F0F12] p-1">
+                        <div
+                          className="w-full rounded-sm bg-emerald-500/80 transition-all duration-300"
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-medium text-zinc-500">W{idx + 1}</span>
                     </div>
-                    <span className="text-[10px] font-medium text-zinc-500">W{idx + 1}</span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -364,8 +369,8 @@ export function SkuInspectorDrawer({
               />
               <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                 <span>Net Wholesale: {formatCurrency(sku.wholesale_cost)}</span>
-                <span className="text-amber-300">
-                  Distress Floor: {formatCurrency(sku.liquidation_break_even_price)}
+                <span className="text-amber-300" title="Minimum breakeven liquidation rate including 2% GDS & settlement overhead">
+                  Distress Floor: {formatCurrency(sku.liquidation_break_even_price)} (incl. 2% fee)
                 </span>
               </div>
             </div>

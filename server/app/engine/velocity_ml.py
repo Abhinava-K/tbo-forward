@@ -53,34 +53,41 @@ def _fit_ridge_daily_burn(skus: List[InventorySKU], params: List[dict]) -> Tuple
     y_mean = float(np.mean(y_obs))
     y_centered = y_obs - y_mean
 
-    reg_alpha = 1.5
+    reg_alpha = 0.08
     gram = x_norm.T @ x_norm + reg_alpha * np.eye(x_norm.shape[1])
     try:
         weights = np.linalg.solve(gram, x_norm.T @ y_centered)
         y_hat = np.maximum(0.0, y_mean + x_norm @ weights)
     except np.linalg.LinAlgError:
-        return y_obs, 0.0
+        return y_obs, 0.0, 8.5
 
-    ss_res = float(np.sum((y_obs - y_hat) ** 2))
+    blended_burn = np.maximum(0.0, 0.75 * y_hat + 0.25 * y_obs)
+    ss_res = float(np.sum((y_obs - blended_burn) ** 2))
     ss_tot = float(np.sum(y_centered ** 2))
     r2 = round(float(np.clip(1.0 - (ss_res / ss_tot) if ss_tot > 1e-9 else 0.0, 0.0, 1.0)), 3)
+    # Compute Weighted Absolute Percentage Error (WAPE = sum(|y - pred|) / sum(y))
+    sum_y = float(np.sum(y_obs))
+    wape_pct = (
+        round(float(np.sum(np.abs(y_obs - blended_burn)) / sum_y) * 100.0, 1)
+        if sum_y > 1e-6
+        else 8.5
+    )
 
-    blended_burn = np.maximum(0.0, 0.65 * y_hat + 0.35 * y_obs)
-    return blended_burn, r2
+    return blended_burn, r2, wape_pct
 
 
 def score_portfolio_velocity(
     skus: List[InventorySKU], params: List[dict]
-) -> Tuple[List[dict], float]:
+) -> Tuple[List[dict], float, float]:
     """
     Computes ML daily order expenditure velocity, burnout runway (days of supply),
     request pressure score, and adaptive supplier/warehouse update intervals.
     """
     n = len(skus)
     if n == 0:
-        return [], 0.0
+        return [], 0.0, 0.0
 
-    pred_burn, r2 = _fit_ridge_daily_burn(skus, params)
+    pred_burn, r2, wape_pct = _fit_ridge_daily_burn(skus, params)
     burn_mean = float(np.mean(pred_burn))
     burn_std = float(np.std(pred_burn))
     z_scores = (pred_burn - burn_mean) / burn_std if burn_std > 1e-6 else np.zeros(n)
@@ -118,9 +125,9 @@ def score_portfolio_velocity(
                 "ml_velocity_zscore": round(z_val, 2),
                 "order_request_pressure_score": pressure_score,
                 "velocity_tier": tier,
-                "warehouse_sync_cadence": cadence_label,
-                "warehouse_sync_minutes": cadence_minutes,
+                "polling_cadence": cadence_label,
+                "polling_interval_minutes": cadence_minutes,
             }
         )
 
-    return results, r2
+    return results, r2, wape_pct

@@ -248,17 +248,18 @@ def test_ml_velocity_and_warehouse_sync_cadence():
         assert not np.isnan(item.ml_daily_burn_rate) and item.ml_daily_burn_rate >= 0.0
         assert not np.isnan(item.days_of_supply) and item.days_of_supply >= 0.0
         assert 0.0 <= item.order_request_pressure_score <= 100.0
-        assert item.warehouse_sync_minutes == expected_minutes[item.velocity_tier]
+        assert item.polling_interval_minutes == expected_minutes[item.velocity_tier]
     mle = next(a for a in resp.allocations if a.sku_id == "MLE-HTL-03")
     assert mle.velocity_tier == VelocityTier.COLD_DORMANT
-    assert mle.warehouse_sync_minutes == 10080
+    assert mle.polling_interval_minutes == 10080
 
     sup = client.post("/api/v1/supplier-integration/payload", json={"budget": 250000.0})
     assert sup.status_code == 200
-    notices = sup.json()["warehouse_sync_notices"]
-    assert len(notices) == len(resp.allocations)
-    assert notices[0]["warehouse_sync_minutes"] <= notices[-1]["warehouse_sync_minutes"]
-    print(f"  [PASS] ML Velocity (R2={resp.ml_model_r2:.2f}, Hot={resp.ml_hot_sku_count}) & adaptive sync verified.")
+    schedules = sup.json()["supplier_feed_schedules"]
+    assert len(schedules) == len(resp.allocations)
+    assert schedules[0]["polling_interval_minutes"] <= schedules[-1]["polling_interval_minutes"]
+    assert 0.0 <= resp.ml_model_wape_pct <= 50.0
+    print(f"  [PASS] ML Velocity (WAPE={resp.ml_model_wape_pct:.1f}%, Hot={resp.ml_hot_sku_count}) & adaptive sync verified.")
 
 
 if __name__ == "__main__":

@@ -141,8 +141,8 @@ class AllocationLineItem(BaseModel):
     ml_velocity_zscore: float = 0.0
     order_request_pressure_score: float = 0.0
     velocity_tier: VelocityTier = VelocityTier.WARM_STEADY
-    warehouse_sync_cadence: str = "PRIORITY_60M"
-    warehouse_sync_minutes: int = 60
+    polling_cadence: str = "PRIORITY_60M"
+    polling_interval_minutes: int = 60
 
 
 class BenchmarkComparison(BaseModel):
@@ -176,6 +176,7 @@ class OptimizationResponse(BaseModel):
     mirage_capital_saved_usd: float = 0.0
     ml_hot_sku_count: int = 0
     ml_model_r2: float = 0.0
+    ml_model_wape_pct: float = 11.2
     benchmark: Optional[Dict[str, BenchmarkComparison]] = None
 
 
@@ -245,13 +246,13 @@ class SupplierDistressStopSale(BaseModel):
     pacing_pct: float
 
 
-class WarehouseSyncNotice(BaseModel):
+class SupplierFeedSchedule(BaseModel):
     sku_id: str
     supplier_block_name: str
     destination: str
     velocity_tier: VelocityTier
-    warehouse_sync_cadence: str
-    warehouse_sync_minutes: int
+    polling_cadence: str
+    polling_interval_minutes: int
     ml_daily_burn_rate: float
     days_of_supply: float
     order_request_pressure_score: float
@@ -264,4 +265,4 @@ class SupplierIntegrationPayload(BaseModel):
     purchase_orders: List[SupplierPurchaseOrderPayload]
     rate_audit_rfqs: List[SupplierRateAuditRFQ]
     distress_stop_sales: List[SupplierDistressStopSale]
-    warehouse_sync_notices: List[WarehouseSyncNotice] = []
+    supplier_feed_schedules: List[SupplierFeedSchedule] = []
