@@ -31,6 +31,21 @@ class VelocityTier(str, Enum):
     COLD_DORMANT = "COLD_DORMANT"
 
 
+class SeasonRegime(str, Enum):
+    AUTO = "AUTO"
+    LOVE_SEASON_FEB = "LOVE_SEASON_FEB"
+    FESTIVE_FAMILY = "FESTIVE_FAMILY"
+    CORPORATE_EXPO = "CORPORATE_EXPO"
+    SHOULDER_LEISURE = "SHOULDER_LEISURE"
+
+
+class FeedbackVerdict(str, Enum):
+    WORKED_PROFITABLE = "WORKED_PROFITABLE"
+    PARTIAL_SLOWER = "PARTIAL_SLOWER"
+    SPOILAGE_LOSS = "SPOILAGE_LOSS"
+    OVERPRICED_MIRAGE = "OVERPRICED_MIRAGE"
+
+
 class InventorySKU(BaseModel):
     sku_id: str
     name: str
@@ -56,6 +71,11 @@ class InventorySKU(BaseModel):
     wash_cutoff_days: int = Field(ge=0)
     wash_salvage_rate: float = Field(ge=0.0, le=1.0)
     correlated_sku_id: Optional[str] = None
+    star_or_cabin: str = "4-Star"
+    location_tag: str = "City Center"
+    amenity_tags: List[str] = Field(default_factory=list)
+    hotel_chain: str = "Independent"
+    persona_fit: str = "Family & Leisure"
 
 
 class OptimizationRequest(BaseModel):
@@ -83,6 +103,7 @@ class OptimizationRequest(BaseModel):
     custom_markups: Optional[Dict[str, float]] = None
     enforce_min_lots: bool = True
     couple_corridors: bool = True
+    season_override: SeasonRegime = SeasonRegime.AUTO
 
 
 class AllocationLineItem(BaseModel):
@@ -143,6 +164,19 @@ class AllocationLineItem(BaseModel):
     velocity_tier: VelocityTier = VelocityTier.WARM_STEADY
     polling_cadence: str = "PRIORITY_60M"
     polling_interval_minutes: int = 60
+    star_or_cabin: str = "4-Star"
+    location_tag: str = "City Center"
+    amenity_tags: List[str] = Field(default_factory=list)
+    hotel_chain: str = "Independent"
+    persona_fit: str = "Family & Leisure"
+    comp_set_market_avg: float = 0.0
+    comp_set_wholesale_avg: float = 0.0
+    agent_undercut_pct: float = 0.0
+    hotel_chain: str = "Independent"
+    persona_fit: str = "Family & Leisure"
+    seasonal_persona_affinity: float = 1.0
+    feedback_adjustment_pct: float = 0.0
+    feedback_count: int = 0
 
 
 class BenchmarkComparison(BaseModel):
@@ -178,6 +212,10 @@ class OptimizationResponse(BaseModel):
     ml_model_r2: float = 0.0
     ml_model_wape_pct: float = 11.2
     benchmark: Optional[Dict[str, BenchmarkComparison]] = None
+    active_season_profile: str = "Auto (Calendar + Signal)"
+    feedback_total_count: int = 0
+    feedback_hit_rate_pct: float = 0.0
+    model_learning_status: str = "Prior + Historical Feed"
 
 
 class WashClauseSimRequest(BaseModel):
@@ -266,3 +304,38 @@ class SupplierIntegrationPayload(BaseModel):
     rate_audit_rfqs: List[SupplierRateAuditRFQ]
     distress_stop_sales: List[SupplierDistressStopSale]
     supplier_feed_schedules: List[SupplierFeedSchedule] = []
+
+
+class BlockFeedbackRequest(BaseModel):
+    sku_id: str
+    verdict: FeedbackVerdict
+    actual_units_sold: Optional[int] = Field(default=None, ge=0)
+    actual_sell_price: Optional[float] = Field(default=None, gt=0)
+    season_regime: SeasonRegime = SeasonRegime.AUTO
+    notes: str = ""
+
+
+class BlockFeedbackRecord(BaseModel):
+    timestamp: str
+    sku_id: str
+    sku_name: str
+    destination: str
+    hotel_chain: str
+    persona_fit: str
+    season_profile: str
+    verdict: FeedbackVerdict
+    predicted_units: int
+    actual_units_sold: int
+    predicted_profit: float
+    realized_profit: float
+    learned_multiplier_delta_pct: float
+    notes: str = ""
+
+
+class ModelLearningTelemetry(BaseModel):
+    total_feedback_count: int
+    hit_rate_pct: float
+    avg_realized_roi_pct: float
+    persona_season_weights: Dict[str, float]
+    sku_multipliers: Dict[str, float]
+    recent_feedback: List[BlockFeedbackRecord]

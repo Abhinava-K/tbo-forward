@@ -9,26 +9,26 @@ export const VELOCITY_TIER_META: Record<
   HOT_FAST_BURN: {
     label: 'Fast-Selling',
     syncLabel: '5m Feed',
-    classes: 'border-red-500/35 bg-red-500/10 text-red-300',
-    barClass: 'bg-red-500/80',
+    classes: 'border-[var(--accent-pill-border)] bg-[var(--accent-pill-bg)] text-[var(--accent-text)]',
+    barClass: 'bg-[var(--accent-solid)]',
   },
   WARM_STEADY: {
     label: 'Steady Pace',
     syncLabel: '60m Feed',
-    classes: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
-    barClass: 'bg-emerald-500/80',
+    classes: 'border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-body)]',
+    barClass: 'bg-[var(--text-muted)]',
   },
   SLOW_BATCH: {
     label: 'Slow Mover',
     syncLabel: '24h Poll',
-    classes: 'border-white/[0.1] bg-zinc-800/70 text-zinc-300',
-    barClass: 'bg-zinc-500',
+    classes: 'border-[var(--border-main)] bg-transparent text-[var(--text-muted)]',
+    barClass: 'bg-[var(--text-faint)]',
   },
   COLD_DORMANT: {
     label: 'Cold / Mirage',
     syncLabel: '7d Sweep',
-    classes: 'border-white/[0.08] bg-zinc-900 text-zinc-500',
-    barClass: 'bg-zinc-700',
+    classes: 'border-[var(--border-soft)] bg-transparent text-[var(--text-faint)]',
+    barClass: 'bg-[var(--border-main)]',
   },
 };
 

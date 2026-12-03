@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Link2,
   Lock,
   ShieldCheck,
@@ -8,23 +9,28 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { simulateWashClause } from '../api/tboApi';
+import { simulateWashClause, submitBlockFeedback } from '../api/tboApi';
 import type {
   AllocationLineItem,
   AsyncState,
+  FeedbackVerdict,
+  ModelLearningTelemetry,
+  SeasonRegime,
   WashClauseParams,
   WashClauseSimResponse,
 } from '../types';
-import { formatCurrency, formatInteger, VELOCITY_TIER_META } from '../utils/formatters';
+import { formatCurrency, formatInteger } from '../utils/formatters';
 
 interface SkuInspectorDrawerProps {
   sku: AllocationLineItem;
   isLocked: boolean;
   customMarkup?: number;
   cancellationShock: number;
+  seasonOverride: SeasonRegime;
   onClose: () => void;
   onToggleLock: (sku: AllocationLineItem) => void;
   onUpdateMarkup: (skuId: string, markup: number | undefined) => void;
+  onFeedbackSubmitted: () => void;
 }
 
 const DEFAULT_WASH_PARAMS: WashClauseParams = {
@@ -39,16 +45,30 @@ export function SkuInspectorDrawer({
   isLocked,
   customMarkup,
   cancellationShock,
+  seasonOverride,
   onClose,
   onToggleLock,
   onUpdateMarkup,
+  onFeedbackSubmitted,
 }: SkuInspectorDrawerProps) {
+  const [showContractSim, setShowContractSim] = useState(false);
   const [washParams, setWashParams] = useState<WashClauseParams>(DEFAULT_WASH_PARAMS);
   const [washState, setWashState] = useState<AsyncState<WashClauseSimResponse>>({
     status: 'idle',
   });
+  const [fbVerdict, setFbVerdict] = useState<FeedbackVerdict>('WORKED_PROFITABLE');
+  const [fbUnits, setFbUnits] = useState<string>('');
+  const [fbStatus, setFbStatus] = useState<'idle' | 'submitting' | 'saved' | 'error'>('idle');
+  const [fbTelemetry, setFbTelemetry] = useState<ModelLearningTelemetry | null>(null);
 
   useEffect(() => {
+    setFbUnits('');
+    setFbStatus('idle');
+    setShowContractSim(false);
+  }, [sku.sku_id]);
+
+  useEffect(() => {
+    if (!showContractSim) return;
     const controller = new AbortController();
     setWashState((prev) => ({
       status: 'loading',
@@ -58,10 +78,10 @@ export function SkuInspectorDrawer({
     simulateWashClause(
       {
         sku_id: sku.sku_id,
-        contract_a_discount_pct: washParams.contract_a_discount_pct,
+        contract_a_discount_pct: washParams.contract_a_discount_pct / 100,
         contract_a_wash_refund_pct: 0,
-        contract_b_discount_pct: washParams.contract_b_discount_pct,
-        contract_b_wash_refund_pct: washParams.contract_b_wash_refund_pct,
+        contract_b_discount_pct: washParams.contract_b_discount_pct / 100,
+        contract_b_wash_refund_pct: washParams.contract_b_wash_refund_pct / 100,
         contract_b_cutoff_days: washParams.contract_b_cutoff_days,
         cancellation_shock: cancellationShock,
       },
@@ -76,44 +96,64 @@ export function SkuInspectorDrawer({
         if (controller.signal.aborted) return;
         setWashState((prev) => ({
           status: 'error',
-          message: err instanceof Error ? err.message : 'Wash simulation failed',
+          message: err instanceof Error ? err.message : 'Contract comparison failed',
           previous: prev.status === 'success' ? prev.data : prev.previous,
         }));
       });
 
     return () => controller.abort();
-  }, [sku.sku_id, washParams, cancellationShock]);
+  }, [showContractSim, sku.sku_id, washParams, cancellationShock]);
+
+  const handleSubmitFeedback = async () => {
+    setFbStatus('submitting');
+    try {
+      const parsedUnits = fbUnits.trim() !== '' ? Math.max(0, Math.round(Number(fbUnits))) : undefined;
+      const telemetry = await submitBlockFeedback({
+        sku_id: sku.sku_id,
+        verdict: fbVerdict,
+        actual_units_sold: Number.isFinite(parsedUnits) ? parsedUnits : undefined,
+        season_regime: seasonOverride,
+      });
+      setFbTelemetry(telemetry);
+      setFbStatus('saved');
+      onFeedbackSubmitted();
+    } catch {
+      setFbStatus('error');
+    }
+  };
 
   const washResult =
     washState.status === 'success' ? washState.data : washState.previous;
   const maxForecast = Math.max(...sku.forecast_trajectory, 1);
   const effectiveMarkup = customMarkup ?? sku.recommended_markup_pct;
+  const unitLabel = sku.asset_type === 'FLIGHT' ? 'seats' : 'room-nights';
+  const savingsVsMarket = Math.max(0, sku.current_market_price - sku.recommended_selling_price);
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-black/80"
+      className="fixed inset-0 z-40 flex justify-end bg-black/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sku-drawer-title"
       onClick={onClose}
     >
       <div
-        className="drawer-enter overscroll-contain flex h-full w-full max-w-xl flex-col border-l border-white/[0.08] bg-[#0F0F12] text-zinc-100 shadow-2xl"
+        className="drawer-enter overscroll-contain flex h-full w-full max-w-lg flex-col border-l border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-hero)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-main)] bg-[var(--bg-rail)] px-5 py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-white/[0.1] bg-[#16161A] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300">
+              <span className="rounded-[4px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium uppercase text-[var(--text-body)]">
                 {sku.sku_id}
               </span>
-              <span className="text-[11px] font-medium text-zinc-400">
-                {sku.asset_type} · {sku.destination} · {sku.travel_window}
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                {sku.destination} · {sku.travel_window}
               </span>
             </div>
             <h2
               id="sku-drawer-title"
-              className="mt-1.5 truncate text-base font-semibold tracking-[-0.02em] text-zinc-100"
+              className="mt-1.5 truncate text-lg font-semibold tracking-[-0.025em] text-[var(--text-hero)]"
             >
               {sku.name}
             </h2>
@@ -122,399 +162,403 @@ export function SkuInspectorDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close inspector drawer"
-            className="btn-tactile rounded-md border border-white/[0.08] bg-[#16161A] p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            className="btn-tactile rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-hero)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {/* Action Summary & Lock Control */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/[0.08] bg-[#16161A] p-3.5">
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {/* 1. Recommended Block & Lock */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] p-4">
             <div>
-              <p className="text-[11px] font-medium text-zinc-400">MILP Commitment</p>
-              <div className="mt-0.5 flex items-baseline gap-2.5 tabular-nums">
-                <span className="font-mono text-xl font-semibold text-zinc-100">
-                  {formatInteger(sku.recommended_units)} units
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                Recommended Block
+              </p>
+              <div className="mt-1 flex items-baseline gap-3 tabular-nums">
+                <span className="text-2xl font-semibold tracking-[-0.03em] text-[var(--text-hero)]">
+                  {formatInteger(sku.recommended_units)}{' '}
+                  <span className="text-sm font-normal text-[var(--text-muted)]">{unitLabel}</span>
                 </span>
-                <span className="font-mono text-xs text-emerald-400">
+                <span className="text-sm font-semibold text-[var(--accent-text)]">
                   {formatCurrency(sku.capital_allocated)}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-zinc-500">
-                {sku.purchase_timing_label} · Min lot {sku.min_lot_size}
+              <p className="mt-1 text-[11px] text-[var(--text-faint)]">
+                Est. profit {formatCurrency(sku.expected_net_profit)} ({sku.expected_roi_pct.toFixed(1)}% ROI) · Min order{' '}
+                {sku.min_lot_size}
               </p>
             </div>
             <button
               type="button"
               onClick={() => onToggleLock(sku)}
-              className={`btn-tactile inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold ${
+              className={`btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-xs font-semibold ${
                 isLocked
-                  ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25'
-                  : 'border-white/[0.12] bg-[#0F0F12] text-zinc-200 hover:bg-zinc-800'
+                  ? 'border-[var(--accent-solid)] bg-[var(--accent-solid)] text-[var(--accent-solid-fg)]'
+                  : 'border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-hero)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               {isLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              <span>{isLocked ? 'Unlock Lot' : 'Lock Current Lot'}</span>
+              <span>{isLocked ? 'Unlock Lot' : 'Lock Lot'}</span>
             </button>
           </div>
 
           {sku.correlated_sku_id && (
-            <div className="flex items-start gap-2.5 rounded-md border border-blue-500/25 bg-blue-500/5 px-3.5 py-2.5 text-xs text-blue-200">
-              <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-400" />
+            <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-body)]">
+              <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
               <span>
-                Corridor-coupled with{' '}
-                <strong className="font-mono">{sku.correlated_sku_id}</strong>. Air-seat and
-                destination hotel exposure are jointly balanced.
+                Paired with <strong className="font-mono text-[var(--text-hero)]">{sku.correlated_sku_id}</strong> so
+                flight seats and hotel rooms stay balanced.
               </span>
             </div>
           )}
 
-          {/* Booking Velocity & Supplier Feed Cadence */}
-          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-zinc-200">
-                Booking Velocity & Supplier Feed Cadence
+          {/* 2. Pricing & Agent Undercut */}
+          <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[var(--text-hero)]">
+                Pricing & Agent Discount
               </h3>
-              <span
-                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${VELOCITY_TIER_META[sku.velocity_tier].classes}`}
-              >
-                {VELOCITY_TIER_META[sku.velocity_tier].label} ·{' '}
-                {VELOCITY_TIER_META[sku.velocity_tier].syncLabel}
+              <span className="text-[11px] font-medium text-[var(--accent-text)]">
+                {sku.agent_undercut_pct.toFixed(1)}% below market avg
               </span>
             </div>
+
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span className="rounded-[4px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-hero)]">
+                {sku.hotel_chain}
+              </span>
+              <span className="rounded-[4px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10.5px] text-[var(--text-body)]">
+                {sku.star_or_cabin}
+              </span>
+              <span className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] px-2 py-0.5 text-[10.5px] text-[var(--text-muted)]">
+                {sku.location_tag}
+              </span>
+            </div>
+
             <div className="mt-3 grid grid-cols-3 gap-2.5 text-xs tabular-nums">
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Room/Seat Burn</p>
-                <p className="mt-0.5 font-mono font-semibold text-zinc-100">
-                  {sku.ml_daily_burn_rate.toFixed(1)} u/day
+              <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                <p className="text-[10px] text-[var(--text-faint)]">Market Price</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--text-hero)]">
+                  {formatCurrency(sku.current_market_price)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-[var(--text-faint)]">
+                  Similar avg {formatCurrency(sku.comp_set_market_avg)}
                 </p>
               </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Allotment Runway</p>
-                <p className="mt-0.5 font-mono font-semibold text-emerald-400">
-                  {sku.days_of_supply.toFixed(1)}d
+              <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                <p className="text-[10px] text-[var(--text-faint)]">TBO Buy Cost</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--text-body)]">
+                  {formatCurrency(sku.wholesale_cost)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-[var(--text-faint)]">
+                  Discount {sku.wholesale_discount_pct.toFixed(0)}%
                 </p>
               </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Agent Demand Idx</p>
-                <p className="mt-0.5 font-mono font-semibold text-blue-300">
-                  {sku.order_request_pressure_score.toFixed(0)} / 100
+              <div className="rounded-[4px] border border-[var(--accent-pill-border)] bg-[var(--accent-pill-bg)] p-2.5">
+                <p className="text-[10px] font-medium text-[var(--accent-text)]">Sell to Agents</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--accent-text)]">
+                  {formatCurrency(sku.recommended_selling_price)}
                 </p>
-              </div>
-            </div>
-            <p className="mt-2.5 text-[11px] text-zinc-400 tabular-nums">
-              Supplier Allotment API polled every{' '}
-              <strong className="font-mono text-zinc-200">{sku.polling_interval_minutes}m</strong>{' '}
-              ({sku.polling_cadence}) · Velocity z-score {sku.ml_velocity_zscore >= 0 ? '+' : ''}
-              {sku.ml_velocity_zscore.toFixed(2)}.
-            </p>
-          </div>
-
-          {/* Tobit Demand De-Censoring & L2B */}
-          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-zinc-200">
-                Tobit Demand Recovery & L2B Regime
-              </h3>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                L2B {sku.l2b_ratio.toFixed(1)}x ({sku.l2b_regime.replace(/_/g, ' ')})
-              </span>
-            </div>
-            <div className="mt-3 grid grid-cols-3 gap-2.5 text-xs tabular-nums">
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Observed Bookings</p>
-                <p className="mt-0.5 font-mono font-semibold text-zinc-200">
-                  {formatInteger(sku.historical_bookings)}
-                </p>
-              </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Uncensored Mean</p>
-                <p className="mt-0.5 font-mono font-semibold text-emerald-400">
-                  {sku.uncensored_demand.toFixed(0)}
-                </p>
-              </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                <p className="text-[10px] text-zinc-500">Trend + Signal</p>
-                <p className="mt-0.5 font-mono font-semibold text-blue-300">
-                  +{(sku.trend_uplift_pct + sku.signal_uplift_pct).toFixed(1)}%
-                </p>
-              </div>
-            </div>
-            <p className="mt-2.5 text-[11px] text-zinc-400">
-              Catalyst: <span className="text-zinc-200">{sku.external_signal}</span> (
-              {sku.external_signal_category})
-            </p>
-          </div>
-
-          {/* Probabilistic Quantiles & 4-Week Demand Trajectory */}
-          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-zinc-200">
-                Quantile Demand Curve (P10 / P50 / P90)
-              </h3>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                {sku.abc_xyz_class} · OB +{sku.overbook_buffer_pct.toFixed(1)}%
-              </span>
-            </div>
-
-            <div className="mt-3 grid grid-cols-3 gap-2 text-xs tabular-nums">
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
-                <p className="text-[10px] text-zinc-500">P10 Tail Floor</p>
-                <p className="mt-0.5 font-mono font-semibold text-amber-300">
-                  {sku.demand_p10.toFixed(0)}u
-                </p>
-              </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
-                <p className="text-[10px] text-zinc-500">P50 Net Median</p>
-                <p className="mt-0.5 font-mono font-semibold text-zinc-100">
-                  {sku.demand_p50.toFixed(0)}u
-                </p>
-              </div>
-              <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2">
-                <p className="text-[10px] text-zinc-500">P90 Upside Cap</p>
-                <p className="mt-0.5 font-mono font-semibold text-emerald-400">
-                  {sku.demand_p90.toFixed(0)}u
+                <p className="mt-0.5 text-[10px] text-[var(--accent-text)]">
+                  Save {formatCurrency(savingsVsMarket)}
                 </p>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-3 text-[11px] tabular-nums">
-              <div className="text-zinc-400">
-                Rate-Lock Cutoff:{' '}
-                <strong
-                  className={
-                    sku.rate_lock_days_left > 0 ? 'text-emerald-400' : 'text-amber-300'
-                  }
-                >
-                  {sku.rate_lock_days_left > 0
-                    ? `${sku.rate_lock_days_left}d window left`
-                    : 'Past wash cutoff (P50 capped)'}
-                </strong>
-              </div>
-              <div className="text-right text-zinc-400">
-                Channel:{' '}
-                <strong className="text-zinc-200">
-                  {sku.channel_ringfence_status === 'RING_FENCED_FLEX_WASH'
-                    ? 'Ring-Fenced Flex'
-                    : 'Ring-Fenced Firm'}
-                </strong>
-              </div>
-            </div>
-
-            <div className="mt-3">
-              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                4-Week Booking Pickup Trajectory (W1–W4)
-              </p>
-              <div className="mt-2 flex h-24 items-end gap-3">
-                {sku.forecast_trajectory.map((val, idx) => {
-                  const heightPct = Math.max(8, (val / maxForecast) * 100);
-                  return (
-                    <div key={idx} className="flex flex-1 flex-col items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
-                        {val.toFixed(0)}
-                      </span>
-                      <div className="flex h-14 w-full items-end rounded bg-[#0F0F12] p-1">
-                        <div
-                          className="w-full rounded-sm bg-emerald-500/80 transition-all duration-300"
-                          style={{ height: `${heightPct}%` }}
-                        />
-                      </div>
-                      <span className="text-[10px] font-medium text-zinc-500">W{idx + 1}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Dynamic Pricing & Distress Break-Even */}
-          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sliders className="h-3.5 w-3.5 text-zinc-400" />
-                <h3 className="text-xs font-semibold text-zinc-200">
-                  Elasticity Markup & Distress Floor
-                </h3>
-              </div>
-              {customMarkup !== undefined && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateMarkup(sku.sku_id, undefined)}
-                  className="text-[11px] font-medium text-blue-400 hover:underline"
-                >
-                  Reset Auto
-                </button>
-              )}
-            </div>
-
-            <div className="mt-3 space-y-2">
-              <div className="flex items-center justify-between text-xs tabular-nums">
-                <label htmlFor="markup-slider" className="text-zinc-400">
-                  B2B Target Markup
-                </label>
-                <span className="font-mono font-semibold text-zinc-100">
+            <div className="mt-3.5 border-t border-[var(--border-soft)] pt-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-muted)]">
+                  <Sliders className="h-3.5 w-3.5 text-[var(--text-faint)]" />
+                  <span>Adjust Agent Markup</span>
+                </span>
+                <span className="font-semibold text-[var(--text-hero)] tabular-nums">
                   {effectiveMarkup.toFixed(1)}% · Sell {formatCurrency(sku.recommended_selling_price)}
                 </span>
               </div>
               <input
-                id="markup-slider"
                 type="range"
-                min={8}
-                max={45}
-                step={0.5}
+                min={5}
+                max={65}
+                step={1}
                 value={effectiveMarkup}
                 onChange={(e) => onUpdateMarkup(sku.sku_id, Number(e.target.value))}
-                className="w-full accent-emerald-500"
+                className="mt-2.5 w-full"
               />
-              <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
-                <span>Net Wholesale: {formatCurrency(sku.wholesale_cost)}</span>
-                <span className="text-amber-300" title="Minimum breakeven liquidation rate including 2% GDS & settlement overhead">
-                  Distress Floor: {formatCurrency(sku.liquidation_break_even_price)} (incl. 2% fee)
-                </span>
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--text-faint)] tabular-nums">
+                <span>Break-even floor: {formatCurrency(sku.liquidation_break_even_price)}</span>
+                {customMarkup !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateMarkup(sku.sku_id, undefined)}
+                    className="font-medium text-[var(--accent-text)] hover:underline"
+                  >
+                    Reset to default
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Demand & Booking Pace */}
+          <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[var(--text-hero)]">
+                Demand & Booking Pace
+              </h3>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {sku.days_to_departure}d to travel · Refund cutoff {sku.wash_cutoff_days}d
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2.5 text-xs tabular-nums">
+              <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                <p className="text-[10px] text-[var(--text-faint)]">Booking Speed</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--text-hero)]">
+                  {sku.ml_daily_burn_rate.toFixed(1)} / day
+                </p>
+              </div>
+              <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                <p className="text-[10px] text-[var(--text-faint)]">Expected Demand</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--accent-text)]">
+                  {formatInteger(sku.uncensored_demand)}
+                </p>
+              </div>
+              <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                <p className="text-[10px] text-[var(--text-faint)]">Safe Range</p>
+                <p className="mt-0.5 text-[14px] font-semibold text-[var(--text-body)]">
+                  {formatInteger(sku.demand_p10)}–{formatInteger(sku.demand_p90)}
+                </p>
               </div>
             </div>
 
-            {sku.is_distress_risk && (
-              <div className="mt-3 flex items-start gap-2 rounded border border-red-500/30 bg-red-500/10 p-2.5 text-[11px] text-red-200 tabular-nums">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-                <span>
-                  {sku.days_to_departure}d to departure with {sku.current_pacing_pct.toFixed(0)}%
-                  pacing. Fire-sale stop-loss floor active.
-                </span>
-              </div>
+            <p className="mt-2.5 text-[11px] text-[var(--text-muted)]">
+              Driver: <span className="text-[var(--text-hero)]">{sku.external_signal}</span>
+            </p>
+
+            <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+              {sku.forecast_trajectory.map((val, idx) => {
+                const heightPct = Math.max(18, Math.round((val / maxForecast) * 100));
+                return (
+                  <div key={`w-${idx + 1}`} className="space-y-1">
+                    <span className="block text-[10px] font-medium text-[var(--text-muted)] tabular-nums">
+                      {formatInteger(val)}
+                    </span>
+                    <div className="flex h-10 items-end justify-center rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-1">
+                      <div
+                        className="w-full rounded-[2px] bg-[var(--accent-solid)]"
+                        style={{ height: `${heightPct}%` }}
+                      />
+                    </div>
+                    <span className="block text-[9.5px] text-[var(--text-faint)]">W{idx + 1}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. TBO Outcome Feedback & Model Fine-Tuning */}
+          <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--text-hero)]">
+                Did This Block Work? (Model Feedback)
+              </p>
+              <span className="font-mono text-[10.5px] text-[var(--accent-text)] tabular-nums">
+                Season Fit {sku.seasonal_persona_affinity.toFixed(2)}x · Shift{' '}
+                {sku.feedback_adjustment_pct >= 0 ? '+' : ''}
+                {sku.feedback_adjustment_pct.toFixed(1)}%
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+              Customer type: <strong className="text-[var(--text-body)]">{sku.persona_fit}</strong>. Log actual results
+              to fine-tune future recommendations.
+            </p>
+
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  ['WORKED_PROFITABLE', 'Worked · Profitable'],
+                  ['PARTIAL_SLOWER', 'Slower Than Expected'],
+                  ['SPOILAGE_LOSS', 'Unsold Spoilage'],
+                  ['OVERPRICED_MIRAGE', 'Overpriced Rate'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFbVerdict(val)}
+                  className={`rounded-[6px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                    fbVerdict === val
+                      ? 'border-[var(--accent-solid)] bg-[var(--accent-pill-bg)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-main)] bg-[var(--bg-panel)] text-[var(--text-body)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={fbUnits}
+                onChange={(e) => setFbUnits(e.target.value)}
+                placeholder={`Actual sold (est. ${sku.recommended_units})`}
+                className="min-w-[160px] flex-1 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-hero)] tabular-nums focus:border-[var(--accent-solid)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={fbStatus === 'submitting'}
+                onClick={handleSubmitFeedback}
+                className="btn-tactile rounded-[6px] bg-[var(--accent-solid)] px-3 py-1.5 text-xs font-medium text-[var(--accent-solid-fg)] hover:bg-[var(--accent-solid-hover)] disabled:opacity-50"
+              >
+                {fbStatus === 'submitting' ? 'Updating...' : 'Submit & Retrain'}
+              </button>
+            </div>
+
+            {fbStatus === 'saved' && fbTelemetry && (
+              <p className="mt-2 text-[11px] text-[var(--accent-text)]">
+                Model updated ({fbTelemetry.total_feedback_count} outcomes ·{' '}
+                {fbTelemetry.hit_rate_pct.toFixed(1)}% hit rate). Allocation refreshed.
+              </p>
+            )}
+            {fbStatus === 'error' && (
+              <p className="mt-2 text-[11px] text-[var(--danger-text)]">
+                Could not save feedback. Ensure backend is running.
+              </p>
             )}
           </div>
 
-          {/* Interactive Newsvendor Wash-Clause Simulator */}
-          <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                <h3 className="text-xs font-semibold text-zinc-200">
-                  Newsvendor Wash-Clause Simulator
-                </h3>
-              </div>
-              {washState.status === 'loading' && (
-                <span className="text-[10px] text-zinc-400">Simulating...</span>
+          {/* 5. Optional Collapsible Refundable Contract Check */}
+          <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)]">
+            <button
+              type="button"
+              onClick={() => setShowContractSim((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[var(--text-body)] hover:text-[var(--text-hero)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>Compare Firm vs. Refundable Supplier Contract</span>
+              </span>
+              {showContractSim ? (
+                <ChevronUp className="h-4 w-4 text-[var(--text-faint)]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[var(--text-faint)]" />
               )}
-            </div>
+            </button>
 
-            <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
-              <label className="space-y-1">
-                <span className="block text-[10px] text-zinc-400">
-                  Contract A Firm Discount (%)
-                </span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={60}
-                  value={washParams.contract_a_discount_pct}
-                  onChange={(e) =>
-                    setWashParams((p) => ({
-                      ...p,
-                      contract_a_discount_pct: Math.min(60, Math.max(0, Number(e.target.value) || 0)),
-                    }))
-                  }
-                  className="w-full rounded border border-white/[0.08] bg-[#0F0F12] px-2.5 py-1.5 font-mono text-base text-zinc-100 tabular-nums focus:border-emerald-500/50 focus:outline-none sm:text-xs"
-                />
-              </label>
+            {showContractSim && (
+              <div className="space-y-3 border-t border-[var(--border-soft)] p-4">
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="block text-[10px] text-[var(--text-muted)]">Firm Contract Discount (%)</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={80}
+                      value={washParams.contract_a_discount_pct}
+                      onChange={(e) =>
+                        setWashParams((p) => ({
+                          ...p,
+                          contract_a_discount_pct: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-hero)] tabular-nums focus:border-[var(--accent-solid)] focus:outline-none"
+                    />
+                  </label>
 
-              <label className="space-y-1">
-                <span className="block text-[10px] text-zinc-400">
-                  Contract B Flex Discount (%)
-                </span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={60}
-                  value={washParams.contract_b_discount_pct}
-                  onChange={(e) =>
-                    setWashParams((p) => ({
-                      ...p,
-                      contract_b_discount_pct: Math.min(60, Math.max(0, Number(e.target.value) || 0)),
-                    }))
-                  }
-                  className="w-full rounded border border-white/[0.08] bg-[#0F0F12] px-2.5 py-1.5 font-mono text-base text-zinc-100 tabular-nums focus:border-emerald-500/50 focus:outline-none sm:text-xs"
-                />
-              </label>
+                  <label className="space-y-1">
+                    <span className="block text-[10px] text-[var(--text-muted)]">Flex Contract Discount (%)</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={80}
+                      value={washParams.contract_b_discount_pct}
+                      onChange={(e) =>
+                        setWashParams((p) => ({
+                          ...p,
+                          contract_b_discount_pct: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-hero)] tabular-nums focus:border-[var(--accent-solid)] focus:outline-none"
+                    />
+                  </label>
 
-              <label className="space-y-1">
-                <span className="block text-[10px] text-zinc-400">
-                  Contract B Wash Refund (%)
-                </span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={100}
-                  value={washParams.contract_b_wash_refund_pct}
-                  onChange={(e) =>
-                    setWashParams((p) => ({
-                      ...p,
-                      contract_b_wash_refund_pct: Math.min(
-                        100,
-                        Math.max(0, Number(e.target.value) || 0),
-                      ),
-                    }))
-                  }
-                  className="w-full rounded border border-white/[0.08] bg-[#0F0F12] px-2.5 py-1.5 font-mono text-base text-zinc-100 tabular-nums focus:border-emerald-500/50 focus:outline-none sm:text-xs"
-                />
-              </label>
+                  <label className="space-y-1">
+                    <span className="block text-[10px] text-[var(--text-muted)]">Refund on Unsold (%)</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={100}
+                      value={washParams.contract_b_wash_refund_pct}
+                      onChange={(e) =>
+                        setWashParams((p) => ({
+                          ...p,
+                          contract_b_wash_refund_pct: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-hero)] tabular-nums focus:border-[var(--accent-solid)] focus:outline-none"
+                    />
+                  </label>
 
-              <label className="space-y-1">
-                <span className="block text-[10px] text-zinc-400">Wash Cutoff (Days Out)</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={90}
-                  value={washParams.contract_b_cutoff_days}
-                  onChange={(e) =>
-                    setWashParams((p) => ({
-                      ...p,
-                      contract_b_cutoff_days: Math.min(90, Math.max(1, Number(e.target.value) || 1)),
-                    }))
-                  }
-                  className="w-full rounded border border-white/[0.08] bg-[#0F0F12] px-2.5 py-1.5 font-mono text-base text-zinc-100 tabular-nums focus:border-emerald-500/50 focus:outline-none sm:text-xs"
-                />
-              </label>
-            </div>
-
-            {washState.status === 'error' && (
-              <p className="mt-2 text-xs text-red-400">{washState.message}</p>
-            )}
-
-            {washResult && (
-              <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-3">
-                <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
-                  <div className="rounded border border-white/[0.06] bg-[#0F0F12] p-2.5">
-                    <p className="text-[10px] font-medium text-zinc-400">Contract A (Firm)</p>
-                    <p className="mt-1 font-mono text-sm font-semibold text-zinc-100">
-                      {formatCurrency(washResult.contract_a_net_profit)}
-                    </p>
-                    <p className="mt-0.5 text-[10px] text-zinc-500">
-                      {washResult.contract_a_optimal_units}u · Spoilage{' '}
-                      {formatCurrency(washResult.contract_a_spoilage_risk)}
-                    </p>
-                  </div>
-                  <div className="rounded border border-emerald-500/25 bg-[#0F0F12] p-2.5">
-                    <p className="text-[10px] font-medium text-emerald-400">Contract B (Wash)</p>
-                    <p className="mt-1 font-mono text-sm font-semibold text-zinc-100">
-                      {formatCurrency(washResult.contract_b_net_profit)}
-                    </p>
-                    <p className="mt-0.5 text-[10px] text-zinc-500">
-                      {washResult.contract_b_optimal_units}u · Spoilage{' '}
-                      {formatCurrency(washResult.contract_b_spoilage_risk)}
-                    </p>
-                  </div>
+                  <label className="space-y-1">
+                    <span className="block text-[10px] text-[var(--text-muted)]">Refund Cutoff (Days Before)</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={90}
+                      value={washParams.contract_b_cutoff_days}
+                      onChange={(e) =>
+                        setWashParams((p) => ({
+                          ...p,
+                          contract_b_cutoff_days: Math.min(90, Math.max(1, Number(e.target.value) || 1)),
+                        }))
+                      }
+                      className="w-full rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-hero)] tabular-nums focus:border-[var(--accent-solid)] focus:outline-none"
+                    />
+                  </label>
                 </div>
-                <p className="text-[11px] leading-relaxed text-zinc-300">
-                  <strong className="text-emerald-400">{washResult.recommended_contract}:</strong>{' '}
-                  {washResult.recommendation_reason}
-                </p>
+
+                {washState.status === 'error' && (
+                  <p className="text-xs text-[var(--danger-text)]">{washState.message}</p>
+                )}
+
+                {washResult && (
+                  <div className="space-y-2 border-t border-[var(--border-soft)] pt-3">
+                    <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
+                      <div className="rounded-[4px] border border-[var(--border-soft)] bg-[var(--bg-panel)] p-2.5">
+                        <p className="text-[10px] font-medium text-[var(--text-muted)]">Firm Contract</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--text-hero)]">
+                          {formatCurrency(washResult.contract_a_net_profit)}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-[var(--text-faint)]">
+                          {washResult.contract_a_optimal_units}u · Unsold risk{' '}
+                          {formatCurrency(washResult.contract_a_spoilage_risk)}
+                        </p>
+                      </div>
+                      <div className="rounded-[4px] border border-[var(--accent-pill-border)] bg-[var(--accent-pill-bg)] p-2.5">
+                        <p className="text-[10px] font-medium text-[var(--accent-text)]">Refundable Contract</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--text-hero)]">
+                          {formatCurrency(washResult.contract_b_net_profit)}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-[var(--accent-text)]">
+                          {washResult.contract_b_optimal_units}u · Unsold risk{' '}
+                          {formatCurrency(washResult.contract_b_spoilage_risk)}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-[var(--text-body)]">
+                      <strong className="text-[var(--accent-text)]">{washResult.recommended_contract}:</strong>{' '}
+                      {washResult.recommendation_reason}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

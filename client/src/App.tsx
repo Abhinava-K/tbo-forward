@@ -5,7 +5,7 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { DataIngestionView } from './components/DataIngestionView';
 import { DecisionRadarView } from './components/DecisionRadarView';
 import { KpiStrip } from './components/KpiStrip';
-import { DataLineageModal, SupplierPayloadModal } from './components/Modals';
+import { SupplierPayloadModal } from './components/Modals';
 import { NavRail } from './components/NavRail';
 import { SkuInspectorDrawer } from './components/SkuInspectorDrawer';
 import { TopHeader } from './components/TopHeader';
@@ -30,9 +30,17 @@ const DEFAULT_PARAMS: OptimizationRequest = {
   travel_period_filter: null,
   enforce_min_lots: true,
   couple_corridors: true,
+  season_override: 'AUTO',
 };
 
 export function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('tbo-theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [activeStep, setActiveStep] = useState<ActiveStep>('radar');
   const [params, setParams] = useState<OptimizationRequest>(DEFAULT_PARAMS);
   const [lockedLots, setLockedLots] = useState<Record<string, number>>({});
@@ -43,9 +51,17 @@ export function App() {
     status: 'loading',
   });
   const [selectedSkuId, setSelectedSkuId] = useState<string | null>(null);
-  const [showLineageModal, setShowLineageModal] = useState(false);
   const [supplierModalState, setSupplierModalState] =
     useState<AsyncState<SupplierIntegrationPayload> | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem('tbo-theme', theme);
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  }, [theme]);
 
   const effectiveRequest = useMemo<OptimizationRequest>(
     () => ({
@@ -96,34 +112,7 @@ export function App() {
   }, [optData, selectedSkuId]);
 
   const lockedCount = Object.keys(lockedLots).length;
-
-  const handleApplyPreset = useCallback((preset: 'base' | 'surge' | 'stress') => {
-    if (preset === 'base') {
-      setParams((prev) => ({
-        ...prev,
-        budget: 500000,
-        risk_aversion: 0.35,
-        cancellation_shock: 0,
-        supplier_cost_shock: 0,
-      }));
-    } else if (preset === 'surge') {
-      setParams((prev) => ({
-        ...prev,
-        budget: 750000,
-        risk_aversion: 0.25,
-        cancellation_shock: 0,
-        supplier_cost_shock: 0,
-      }));
-    } else {
-      setParams((prev) => ({
-        ...prev,
-        budget: 400000,
-        risk_aversion: 0.55,
-        cancellation_shock: 0.1,
-        supplier_cost_shock: 0.05,
-      }));
-    }
-  }, []);
+  const totalBlocks = optData?.allocations.length ?? 0;
 
   const handleToggleLock = useCallback((sku: AllocationLineItem) => {
     setLockedLots((prev) => {
@@ -177,40 +166,34 @@ export function App() {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#09090B] text-[#EDEDED] md:flex-row">
+    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-hero)] md:h-screen md:flex-row md:overflow-hidden">
       <NavRail
         activeStep={activeStep}
-        datasetName={optData?.dataset_name ?? 'Loading portfolio...'}
-        lockedCount={lockedCount}
+        totalBlocks={totalBlocks}
         onSelectStep={setActiveStep}
-        onOpenLineage={() => setShowLineageModal(true)}
-        onOpenSupplierModal={handleOpenSupplierModal}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:overflow-y-auto">
         <TopHeader
-          activeStep={activeStep}
-          datasetName={optData?.dataset_name ?? 'Active Portfolio'}
           isComputing={optState.status === 'loading'}
           lockedCount={lockedCount}
           hasData={Boolean(optData)}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onUnlockAll={() => setLockedLots({})}
-          onApplyPreset={handleApplyPreset}
           onExportCsv={() => {
             if (optData) {
               exportPurchaseOrdersCsv(optData.allocations, lockedLots);
             }
           }}
-          onOpenLineage={() => setShowLineageModal(true)}
           onOpenSupplierModal={handleOpenSupplierModal}
-          params={params}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-5 p-4 sm:p-6">
           {optState.status === 'error' && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
             >
               <div className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
@@ -219,7 +202,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded border border-red-400/30 bg-red-500/20 px-2.5 py-1 font-medium text-red-100 hover:bg-red-500/30"
+                className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-red-400/30 bg-red-500/20 px-2.5 py-1 font-medium text-red-100 hover:bg-red-500/30"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>Retry Solver</span>
@@ -228,7 +211,7 @@ export function App() {
           )}
 
           {!optData && optState.status === 'loading' && (
-            <div className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-8 text-center text-xs text-zinc-400">
+            <div className="rounded-[8px] border border-white/[0.08] bg-[#0F0F12] p-8 text-center text-xs text-zinc-400">
               Initializing Stochastic MILP & Tobit Engine...
             </div>
           )}
@@ -275,17 +258,11 @@ export function App() {
           isLocked={selectedSku.sku_id in lockedLots}
           customMarkup={customMarkups[selectedSku.sku_id]}
           cancellationShock={params.cancellation_shock}
+          seasonOverride={params.season_override ?? 'AUTO'}
           onClose={() => setSelectedSkuId(null)}
           onToggleLock={handleToggleLock}
           onUpdateMarkup={handleUpdateMarkup}
-        />
-      )}
-
-      {showLineageModal && (
-        <DataLineageModal
-          datasetName={optData?.dataset_name ?? 'Active Portfolio'}
-          skuCount={optData?.allocations.length ?? 0}
-          onClose={() => setShowLineageModal(false)}
+          onFeedbackSubmitted={() => setReloadNonce((n) => n + 1)}
         />
       )}
 

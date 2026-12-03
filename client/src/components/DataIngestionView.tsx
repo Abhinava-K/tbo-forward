@@ -38,28 +38,36 @@ function SignalBreakdown({ allocations }: { allocations: AllocationLineItem[] })
   };
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-3">
-        <p className="text-[11px] font-medium text-zinc-400">Commit Pre-Buy</p>
-        <p className="mt-1 font-mono text-xl font-semibold text-emerald-400 tabular-nums">
+    <div className="grid grid-cols-2 divide-x divide-[var(--border-main)] rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] sm:grid-cols-4">
+      <div className="p-4">
+        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+          Commit Pre-Buy
+        </p>
+        <p className="mt-1.5 text-[28px] font-semibold tracking-[-0.03em] text-[var(--accent-text)] tabular-nums">
           {counts.commit}
         </p>
       </div>
-      <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-3">
-        <p className="text-[11px] font-medium text-zinc-400">Rate Audit RFQs</p>
-        <p className="mt-1 font-mono text-xl font-semibold text-amber-400 tabular-nums">
+      <div className="p-4">
+        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+          Rate Audit RFQs
+        </p>
+        <p className="mt-1.5 text-[28px] font-semibold tracking-[-0.03em] text-[var(--text-hero)] tabular-nums">
           {counts.audit}
         </p>
       </div>
-      <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-3">
-        <p className="text-[11px] font-medium text-zinc-400">Distress Alerts</p>
-        <p className="mt-1 font-mono text-xl font-semibold text-red-400 tabular-nums">
+      <div className="p-4">
+        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+          Distress Alerts
+        </p>
+        <p className="mt-1.5 text-[28px] font-semibold tracking-[-0.03em] text-[var(--danger-text)] tabular-nums">
           {counts.distress}
         </p>
       </div>
-      <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-3">
-        <p className="text-[11px] font-medium text-zinc-400">Hold / Filtered</p>
-        <p className="mt-1 font-mono text-xl font-semibold text-zinc-200 tabular-nums">
+      <div className="p-4">
+        <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+          Hold / Filtered
+        </p>
+        <p className="mt-1.5 text-[28px] font-semibold tracking-[-0.03em] text-[var(--text-faint)] tabular-nums">
           {counts.hold}
         </p>
       </div>
@@ -121,7 +129,7 @@ export function DataIngestionView({
   };
 
   const handleReset = async () => {
-    setUploadState({ status: 'uploading', label: 'Restoring built-in 100-SKU dataset...' });
+    setUploadState({ status: 'uploading', label: 'Restoring built-in benchmark dataset...' });
     try {
       const res = await resetInventory();
       setUploadState({
@@ -138,14 +146,14 @@ export function DataIngestionView({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-5">
+    <div className="space-y-6">
+      <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-lg font-semibold tracking-[-0.02em] text-zinc-100">
-              Supplier Allotment & Search Telemetry Ingestion
+            <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-hero)] sm:text-2xl">
+              Supplier Allotment Ingestion
             </h1>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-zinc-400">
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--text-muted)]">
               Upload hotel room blocks or air charter seat allotments alongside historical bookings
               and L2B search telemetry. TBO Forward de-censors stockout bias via Tobit recovery
               before sizing allocations.
@@ -155,24 +163,24 @@ export function DataIngestionView({
             <a
               href={TEMPLATE_CSV_URL}
               download="tbo_forward_inventory_template.csv"
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#16161A] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-body)] hover:bg-[var(--bg-hover)]"
             >
-              <Download className="h-3.5 w-3.5 text-zinc-400" />
+              <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span>Template CSV</span>
             </a>
             <button
               type="button"
               onClick={() => void handleReset()}
               disabled={uploadState.status === 'uploading'}
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#16161A] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-body)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+              <RotateCcw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span>Restore Demo Data</span>
             </button>
             <button
               type="button"
               onClick={onProceedToRadar}
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] bg-[var(--accent-solid)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-solid-fg)] hover:bg-[var(--accent-solid-hover)]"
             >
               <span>Open Decision Radar</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -187,10 +195,10 @@ export function DataIngestionView({
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          className={`mt-5 rounded-md border border-dashed p-6 text-center transition-colors ${
+          className={`mt-5 rounded-[6px] border border-dashed p-6 text-center transition-colors ${
             isDragging
-              ? 'border-emerald-500/60 bg-emerald-500/5'
-              : 'border-white/[0.14] bg-[#16161A]'
+              ? 'border-[var(--accent-solid)] bg-[var(--accent-pill-bg)]'
+              : 'border-[var(--border-main)] bg-[var(--bg-subtle)]'
           }`}
         >
           <input
@@ -201,11 +209,11 @@ export function DataIngestionView({
             className="sr-only"
             id="csv-upload-input"
           />
-          <UploadCloud className="mx-auto h-7 w-7 text-zinc-400" />
-          <p className="mt-2 text-sm font-medium text-zinc-200">
+          <UploadCloud className="mx-auto h-7 w-7 text-[var(--text-muted)]" />
+          <p className="mt-2 text-sm font-medium text-[var(--text-hero)]">
             Drop supplier contract & demand CSV here
           </p>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-[var(--text-faint)]">
             Supports up to 500 SKUs (2 MB max). Duplicate SKU IDs and malformed rows are rejected
             server-side.
           </p>
@@ -213,20 +221,20 @@ export function DataIngestionView({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploadState.status === 'uploading'}
-            className="btn-tactile mt-4 inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0F0F12] px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+            className="btn-tactile mt-4 inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-hero)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
+            <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--accent-text)]" />
             <span>Choose CSV File</span>
           </button>
 
           {uploadState.status === 'uploading' && (
-            <p className="mt-3 text-xs text-zinc-400" role="status">
+            <p className="mt-3 text-xs text-[var(--text-muted)]" role="status">
               {uploadState.label}
             </p>
           )}
           {uploadState.status === 'success' && (
             <p
-              className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400"
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)]"
               role="status"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -235,7 +243,7 @@ export function DataIngestionView({
           )}
           {uploadState.status === 'error' && (
             <p
-              className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-red-400"
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--danger-text)]"
               role="alert"
             >
               <AlertCircle className="h-3.5 w-3.5" />
@@ -245,34 +253,38 @@ export function DataIngestionView({
         </div>
       </div>
 
-      <div className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-5">
+      <div className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Active Portfolio Census</h2>
-            <p className="text-xs text-zinc-500">
-              Dataset: <span className="text-zinc-300">{data.dataset_name}</span>
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
+              Active Portfolio Census
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Dataset <span className="font-medium text-[var(--text-hero)]">{data.dataset_name}</span>
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400 tabular-nums">
+          <div className="flex flex-wrap items-center gap-5 text-xs text-[var(--text-muted)] tabular-nums">
             <span>
-              SKUs:{' '}
-              <strong className="font-mono text-zinc-200">{data.allocations.length}</strong>
+              SKUs{' '}
+              <strong className="text-[13.5px] font-semibold text-[var(--text-hero)]">
+                {data.allocations.length}
+              </strong>
             </span>
             <span>
-              Searches:{' '}
-              <strong className="font-mono text-zinc-200">
+              Searches{' '}
+              <strong className="text-[13.5px] font-semibold text-[var(--text-hero)]">
                 {formatInteger(data.total_search_volume)}
               </strong>
             </span>
             <span>
-              Historical Bookings:{' '}
-              <strong className="font-mono text-zinc-200">
+              Bookings{' '}
+              <strong className="text-[13.5px] font-semibold text-[var(--text-hero)]">
                 {formatInteger(data.total_historical_bookings)}
               </strong>
             </span>
             <span>
-              Policy Budget:{' '}
-              <strong className="font-mono text-zinc-200">
+              Budget{' '}
+              <strong className="text-[13.5px] font-semibold text-[var(--text-hero)]">
                 {formatCurrency(data.input_budget)}
               </strong>
             </span>
@@ -281,49 +293,57 @@ export function DataIngestionView({
         <SignalBreakdown allocations={data.allocations} />
 
         {/* Ingested Telemetry & External Catalysts Preview */}
-        <div className="mt-6 border-t border-white/[0.06] pt-4">
-          <h3 className="mb-2.5 text-xs font-semibold text-zinc-300">
+        <div className="mt-6 border-t border-[var(--border-soft)] pt-5">
+          <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
             Ingested Signals, Sold-Out Baselines & Market Catalysts
           </h3>
-          <div className="overflow-x-auto rounded-md border border-white/[0.08]">
-            <table className="w-full border-collapse text-left text-xs">
+          <div className="overflow-x-auto rounded-[6px] border border-[var(--border-main)]">
+            <table className="w-full border-collapse text-left tabular-nums">
               <thead>
-                <tr className="border-b border-white/[0.08] bg-[#16161A] text-[11px] font-medium text-zinc-400">
-                  <th className="px-3 py-2">Block / SKU</th>
-                  <th className="px-3 py-2">Travel Window</th>
-                  <th className="px-3 py-2 text-right">Historical Bookings</th>
-                  <th className="px-3 py-2 text-right">Search Traffic</th>
-                  <th className="px-3 py-2 text-right">Observed L2B</th>
-                  <th className="px-3 py-2 text-right">Lost Demand</th>
-                  <th className="px-3 py-2">External Market Catalyst</th>
+                <tr className="border-b border-[var(--border-main)] bg-[var(--bg-subtle)] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                  <th className="px-4 py-2.5">Block / SKU</th>
+                  <th className="px-3 py-2.5">Travel Window</th>
+                  <th className="px-3 py-2.5 text-right">Bookings</th>
+                  <th className="px-3 py-2.5 text-right">Searches</th>
+                  <th className="px-3 py-2.5 text-right">L2B</th>
+                  <th className="px-3 py-2.5 text-right">Lost Demand</th>
+                  <th className="px-4 py-2.5">External Market Catalyst</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06] tabular-nums">
+              <tbody className="divide-y divide-[var(--border-soft)]">
                 {data.allocations.map((item) => (
-                  <tr key={item.sku_id} className="hover:bg-white/[0.02]">
-                    <td className="px-3 py-2">
-                      <span className="font-medium text-zinc-200">{item.name}</span>
-                      <span className="block font-mono text-[10px] text-zinc-500">
-                        {item.sku_id} · {item.destination} ({item.asset_type === 'FLIGHT' ? 'Flight' : 'Hotel'})
+                  <tr key={item.sku_id} className="hover:bg-[var(--bg-subtle)]">
+                    <td className="px-4 py-3">
+                      <span className="block text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--text-hero)]">
+                        {item.name}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-[var(--text-faint)]">
+                        <span className="font-mono uppercase">{item.sku_id}</span> · {item.destination} · {item.star_or_cabin}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-zinc-400">{item.travel_window}</td>
-                    <td className="px-3 py-2 text-right font-mono text-zinc-200">
+                    <td className="px-3 py-3 text-[12px] text-[var(--text-muted)]">{item.travel_window}</td>
+                    <td className="px-3 py-3 text-right text-[12.5px] font-medium text-[var(--text-body)]">
                       {formatInteger(item.historical_bookings)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono text-zinc-200">
+                    <td className="px-3 py-3 text-right text-[14px] font-semibold text-[var(--text-hero)]">
                       {formatInteger(item.search_volume)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono text-zinc-300">
+                    <td className="px-3 py-3 text-right text-[12px] text-[var(--text-muted)]">
                       {item.l2b_ratio.toFixed(1)}x
                     </td>
-                    <td className="px-3 py-2 text-right font-mono text-emerald-400">
-                      {item.lost_demand_searches > 0 ? `+${item.lost_demand_searches} Tobit` : 'None'}
+                    <td
+                      className={`px-3 py-3 text-right text-[13.5px] font-semibold ${
+                        item.lost_demand_searches > 0 ? 'text-[var(--accent-text)]' : 'text-[var(--text-faint)]'
+                      }`}
+                    >
+                      {item.lost_demand_searches > 0 ? `+${item.lost_demand_searches}` : '—'}
                     </td>
-                    <td className="px-3 py-2 text-zinc-300">
-                      <span className="text-zinc-200">{item.external_signal}</span>
-                      <span className="block text-[10px] text-zinc-500">
-                        Category: {item.external_signal_category}
+                    <td className="px-4 py-3">
+                      <span className="block text-[12.5px] text-[var(--text-body)]">
+                        {item.external_signal}
+                      </span>
+                      <span className="mt-0.5 block text-[10.5px] uppercase tracking-[0.04em] text-[var(--text-faint)]">
+                        {item.external_signal_category}
                       </span>
                     </td>
                   </tr>

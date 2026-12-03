@@ -17,6 +17,19 @@ export type VelocityTier =
   | 'SLOW_BATCH'
   | 'COLD_DORMANT';
 
+export type SeasonRegime =
+  | 'AUTO'
+  | 'LOVE_SEASON_FEB'
+  | 'FESTIVE_FAMILY'
+  | 'CORPORATE_EXPO'
+  | 'SHOULDER_LEISURE';
+
+export type FeedbackVerdict =
+  | 'WORKED_PROFITABLE'
+  | 'PARTIAL_SLOWER'
+  | 'SPOILAGE_LOSS'
+  | 'OVERPRICED_MIRAGE';
+
 export type AsyncState<T> =
   | { status: 'idle' }
   | { status: 'loading'; previous?: T }
@@ -81,6 +94,17 @@ export interface AllocationLineItem {
   velocity_tier: VelocityTier;
   polling_cadence: string;
   polling_interval_minutes: number;
+  star_or_cabin: string;
+  location_tag: string;
+  amenity_tags: string[];
+  comp_set_market_avg: number;
+  comp_set_wholesale_avg: number;
+  agent_undercut_pct: number;
+  hotel_chain: string;
+  persona_fit: string;
+  seasonal_persona_affinity: number;
+  feedback_adjustment_pct: number;
+  feedback_count: number;
 }
 
 export interface BenchmarkComparison {
@@ -116,6 +140,10 @@ export interface OptimizationResponse {
   ml_model_r2: number;
   ml_model_wape_pct: number;
   benchmark?: Record<string, BenchmarkComparison>;
+  active_season_profile: string;
+  feedback_total_count: number;
+  feedback_hit_rate_pct: number;
+  model_learning_status: string;
 }
 
 export interface OptimizationRequest {
@@ -131,6 +159,42 @@ export interface OptimizationRequest {
   custom_markups?: Record<string, number>;
   enforce_min_lots?: boolean;
   couple_corridors?: boolean;
+  season_override?: SeasonRegime;
+}
+
+export interface BlockFeedbackRequest {
+  sku_id: string;
+  verdict: FeedbackVerdict;
+  actual_units_sold?: number;
+  actual_sell_price?: number;
+  season_regime?: SeasonRegime;
+  notes?: string;
+}
+
+export interface BlockFeedbackRecord {
+  timestamp: string;
+  sku_id: string;
+  sku_name: string;
+  destination: string;
+  hotel_chain: string;
+  persona_fit: string;
+  season_profile: string;
+  verdict: FeedbackVerdict;
+  predicted_units: number;
+  actual_units_sold: number;
+  predicted_profit: number;
+  realized_profit: number;
+  learned_multiplier_delta_pct: number;
+  notes: string;
+}
+
+export interface ModelLearningTelemetry {
+  total_feedback_count: number;
+  hit_rate_pct: number;
+  avg_realized_roi_pct: number;
+  persona_season_weights: Record<string, number>;
+  sku_multipliers: Record<string, number>;
+  recent_feedback: BlockFeedbackRecord[];
 }
 
 export interface WashClauseParams {

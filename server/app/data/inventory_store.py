@@ -76,6 +76,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=21,
             wash_salvage_rate=0.70,
             correlated_sku_id="DXB-FLT-02",
+            star_or_cabin="5-Star Luxury",
+            location_tag="Beachfront",
+            amenity_tags=["Waterpark Access", "Half Board", "Private Beach"],
+            hotel_chain="Kerzner / Atlantis",
+            persona_fit="Family & Leisure",
         ),
         InventorySKU(
             sku_id="DXB-FLT-02",
@@ -102,6 +107,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=30,
             wash_salvage_rate=0.50,
             correlated_sku_id="DXB-HTL-01",
+            star_or_cabin="Economy Charter",
+            location_tag="Direct Nonstop",
+            amenity_tags=["30kg Baggage", "Hot Meal", "Group Seat Lock"],
+            hotel_chain="Emirates Charter",
+            persona_fit="Family & Leisure",
         ),
         InventorySKU(
             sku_id="MLE-HTL-03",
@@ -128,6 +138,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=30,
             wash_salvage_rate=0.80,
             correlated_sku_id=None,
+            star_or_cabin="5-Star Luxury",
+            location_tag="Water Villa",
+            amenity_tags=["All Inclusive", "Seaplane Transfer", "Private Pool"],
+            hotel_chain="Sun Siyam Resorts",
+            persona_fit="Couples & Honeymoon",
         ),
         InventorySKU(
             sku_id="SIN-HTL-04",
@@ -154,6 +169,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=14,
             wash_salvage_rate=0.60,
             correlated_sku_id=None,
+            star_or_cabin="5-Star Luxury",
+            location_tag="City Center",
+            amenity_tags=["Infinity Pool", "Expo Shuttle", "Breakfast"],
+            hotel_chain="Marina Bay Sands",
+            persona_fit="Business & MICE",
         ),
         InventorySKU(
             sku_id="GOI-HTL-05",
@@ -180,6 +200,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=21,
             wash_salvage_rate=0.75,
             correlated_sku_id=None,
+            star_or_cabin="5-Star Luxury",
+            location_tag="Beachfront",
+            amenity_tags=["Spa Credit", "Festival Transfer", "Breakfast"],
+            hotel_chain="Taj Hotels",
+            persona_fit="Family & Leisure",
         ),
         InventorySKU(
             sku_id="BKK-FLT-06",
@@ -206,6 +231,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=21,
             wash_salvage_rate=0.65,
             correlated_sku_id=None,
+            star_or_cabin="Economy Direct",
+            location_tag="Direct Nonstop",
+            amenity_tags=["20kg Baggage", "Morning Slot", "Group Fare"],
+            hotel_chain="IndiGo",
+            persona_fit="Family & Leisure",
         ),
         InventorySKU(
             sku_id="LON-FLT-07",
@@ -232,6 +262,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=45,
             wash_salvage_rate=0.70,
             correlated_sku_id=None,
+            star_or_cabin="Business Class",
+            location_tag="Direct Nonstop",
+            amenity_tags=["Lie-Flat Seat", "Lounge Access", "40kg Baggage"],
+            hotel_chain="British Airways",
+            persona_fit="Business & MICE",
         ),
         InventorySKU(
             sku_id="DPS-HTL-08",
@@ -258,6 +293,11 @@ def get_seed_inventory() -> List[InventorySKU]:
             wash_cutoff_days=15,
             wash_salvage_rate=0.75,
             correlated_sku_id=None,
+            star_or_cabin="5-Star Luxury",
+            location_tag="Cliffside Resort",
+            amenity_tags=["Ocean View", "Breakfast", "Late Checkout"],
+            hotel_chain="Ayana Hospitality",
+            persona_fit="Couples & Honeymoon",
         ),
     ]
 
@@ -292,7 +332,9 @@ def build_template_csv() -> str:
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
     for sku in get_seed_inventory():
-        row = {k: _neutralize_csv_cell(v) for k, v in sku.model_dump().items()}
+        dumped = sku.model_dump()
+        dumped["amenity_tags"] = "; ".join(sku.amenity_tags)
+        row = {k: _neutralize_csv_cell(v) for k, v in dumped.items()}
         row["asset_type"] = sku.asset_type.value
         writer.writerow(row)
     return output.getvalue()
@@ -351,6 +393,13 @@ def parse_inventory_csv(csv_content: str) -> List[InventorySKU]:
                     wash_cutoff_days=int(float(row.get("wash_cutoff_days") or 14)),
                     wash_salvage_rate=float(row.get("wash_salvage_rate") or 0.5),
                     correlated_sku_id=row.get("correlated_sku_id") or None,
+                    star_or_cabin=row.get("star_or_cabin") or ("Economy Direct" if row["asset_type"].upper() == "FLIGHT" else "4-Star"),
+                    location_tag=row.get("location_tag") or ("Direct Nonstop" if row["asset_type"].upper() == "FLIGHT" else "City Center"),
+                    amenity_tags=[
+                        t.strip()
+                        for t in str(row.get("amenity_tags") or "").replace("|", ";").split(";")
+                        if t.strip()
+                    ],
                 )
             )
         except Exception as exc:

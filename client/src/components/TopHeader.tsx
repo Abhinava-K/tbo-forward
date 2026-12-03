@@ -1,84 +1,34 @@
-import { Download, RefreshCw, Unlock } from 'lucide-react';
-import type { ActiveStep, OptimizationRequest } from '../types';
+import { Download, Moon, RefreshCw, Sun, Unlock } from 'lucide-react';
 
 interface TopHeaderProps {
-  activeStep: ActiveStep;
-  datasetName: string;
   isComputing: boolean;
   lockedCount: number;
   hasData: boolean;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   onUnlockAll: () => void;
-  onApplyPreset: (preset: 'base' | 'surge' | 'stress') => void;
   onExportCsv: () => void;
-  onOpenLineage: () => void;
   onOpenSupplierModal: () => void;
-  params: OptimizationRequest;
-}
-
-const STEP_LABELS: Record<ActiveStep, string> = {
-  data: 'Data & Signals Ingestion',
-  radar: 'Decision Radar & Capital Allocation',
-  analytics: 'Risk Analytics & Benchmarks',
-};
-
-function inferScenarioValue(params: OptimizationRequest): 'base' | 'surge' | 'stress' | 'custom' {
-  if (
-    params.budget === 500000 &&
-    params.risk_aversion === 0.35 &&
-    params.cancellation_shock === 0 &&
-    params.supplier_cost_shock === 0
-  ) {
-    return 'base';
-  }
-  if (
-    params.budget === 750000 &&
-    params.risk_aversion === 0.25 &&
-    params.cancellation_shock === 0 &&
-    params.supplier_cost_shock === 0
-  ) {
-    return 'surge';
-  }
-  if (
-    params.budget === 400000 &&
-    params.risk_aversion === 0.55 &&
-    params.cancellation_shock === 0.1 &&
-    params.supplier_cost_shock === 0.05
-  ) {
-    return 'stress';
-  }
-  return 'custom';
 }
 
 export function TopHeader({
-  activeStep,
-  datasetName,
   isComputing,
   lockedCount,
   hasData,
+  theme,
+  onToggleTheme,
   onUnlockAll,
-  onApplyPreset,
   onExportCsv,
-  onOpenLineage,
   onOpenSupplierModal,
-  params,
 }: TopHeaderProps) {
-  const scenarioValue = inferScenarioValue(params);
-
   return (
-    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0F0F12] px-4 py-3 sm:px-6">
+    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-main)] bg-[var(--bg-panel)] px-4 py-3 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-            <span className="truncate">{STEP_LABELS[activeStep]}</span>
-            <span className="text-zinc-700">/</span>
-            <span className="hidden truncate text-zinc-500 sm:inline">{datasetName}</span>
-          </div>
-        </div>
         {isComputing && (
           <span
             role="status"
             aria-live="polite"
-            className="inline-flex items-center gap-1.5 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+            className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--accent-pill-border)] bg-[var(--accent-pill-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]"
           >
             <RefreshCw className="h-3 w-3 animate-spin" />
             <span>Solving</span>
@@ -87,57 +37,37 @@ export function TopHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={onOpenLineage}
-          className="btn-tactile rounded-md border border-white/[0.08] bg-[#16161A] px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 md:hidden"
-        >
-          Sources
-        </button>
-        <button
-          type="button"
-          onClick={onOpenSupplierModal}
-          className="btn-tactile rounded-md border border-white/[0.08] bg-[#16161A] px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 md:hidden"
-        >
-          API
-        </button>
-
         {lockedCount > 0 && (
           <button
             type="button"
             onClick={onUnlockAll}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5 text-xs font-medium text-blue-300 hover:bg-blue-500/20 tabular-nums"
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-hero)] hover:bg-[var(--bg-hover)] tabular-nums"
           >
-            <Unlock className="h-3.5 w-3.5" />
+            <Unlock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <span>Unlock ({lockedCount})</span>
           </button>
         )}
 
-        <label className="sr-only" htmlFor="scenario-preset-select">
-          Scenario Preset
-        </label>
-        <select
-          id="scenario-preset-select"
-          value={scenarioValue}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val === 'base' || val === 'surge' || val === 'stress') {
-              onApplyPreset(val);
-            }
-          }}
-          className="rounded-md border border-white/[0.08] bg-[#16161A] px-2.5 py-1.5 text-base font-medium text-zinc-200 focus:border-emerald-500/50 focus:outline-none sm:text-xs"
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-body)] hover:bg-[var(--bg-hover)]"
         >
-          {scenarioValue === 'custom' && <option value="custom">Custom Policy</option>}
-          <option value="base">Base Case ($500K)</option>
-          <option value="surge">Demand Surge ($750K)</option>
-          <option value="stress">Cancellation Stress (+10%)</option>
-        </select>
+          {theme === 'dark' ? (
+            <Sun className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          )}
+          <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+        </button>
 
         <button
           type="button"
           onClick={onOpenSupplierModal}
           disabled={!hasData}
-          className="btn-tactile inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] bg-[var(--accent-solid)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-solid-fg)] transition-colors hover:bg-[var(--accent-solid-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Download className="h-3.5 w-3.5" />
           <span>Executive POs</span>
@@ -146,7 +76,7 @@ export function TopHeader({
           type="button"
           onClick={onExportCsv}
           disabled={!hasData}
-          className="btn-tactile inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-body)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <span>CSV</span>
         </button>

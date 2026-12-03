@@ -1,7 +1,9 @@
 """Demand forecasting, Tobit stockout uncensoring, L2B classification, pricing, and purchase timing."""
 
+from datetime import datetime
 import numpy as np
 
+from app.engine.persona_learning import get_persona_affinity_and_feedback
 from app.schemas import InventorySKU, L2BRegime, OptimizationRequest
 
 SCENARIO_WEIGHTS = (0.20, 0.60, 0.20)  # Low, Base, High demand scenarios
@@ -43,14 +45,14 @@ def _classify_abc_xyz(
 
 
 def classify_travel_period(travel_window: str) -> str:
-    """Groups SKU date ranges into actionable seasonal procurement periods."""
+    """Dynamically derives a clean month-year procurement period from any travel_window string."""
     start = travel_window.split(" to ")[0].strip()
-    if start.startswith("2026-11") or start in ("2026-12-05", "2026-12-10"):
-        return "Early Dec (Nov–Mid Dec)"
-    if start.startswith("2026-12"):
-        return "Peak Holiday (Dec 15–Jan 4)"
-    if start.startswith("2027-01"):
-        return "Post-Holiday (Jan 2027)"
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m"):
+        try:
+            dt = datetime.strptime(start[:10], fmt)
+            return dt.strftime("%b %Y")
+        except ValueError:
+            continue
     return start[:7] if len(start) >= 7 else "Custom Window"
 
 
@@ -100,13 +102,24 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         trend_uplift = 0.0
         signal_uplift = 0.0
         uncensored_demand = float(sku.historical_bookings)
+        _, persona_affinity, fb_mult, fb_count = get_persona_affinity_and_feedback(
+            sku, req.season_override
+        )
     else:
         trend_uplift = float(np.clip((sku.current_pacing_pct - 1.0) * 0.25, -0.20, 0.20))
         signal_uplift = SIGNAL_UPLIFT_MAP.get(sku.external_signal_category.upper(), 0.0)
+        _, persona_affinity, fb_mult, fb_count = get_persona_affinity_and_feedback(
+            sku, req.season_override
+        )
         base_plus_tobit = float(sku.historical_bookings + lost_demand_searches)
         if regime == L2BRegime.STABLE_YIELD and not sku.was_sold_out:
             base_plus_tobit *= 1.02
-        uncensored_demand = base_plus_tobit * max(0.5, 1.0 + trend_uplift + signal_uplift)
+        uncensored_demand = (
+            base_plus_tobit
+            * max(0.5, 1.0 + trend_uplift + signal_uplift)
+            * persona_affinity
+            * fb_mult
+        )
 
     h = float(sku.historical_bookings)
     forecast_trajectory = [
@@ -133,23 +146,24 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         pacing_multiplier = 1.00
 
     optimal_price = eff_wholesale_cost * base_markup_factor * pacing_multiplier
-    # TBO Travel Economics: Airlines are high-volume, thin-margin acquisition channels (~12-18% spread)
-    # whereas wholesale contracted hotels capture high-margin packaging (~28-65% spread)
+    # TBO Travel Economics: Undercut supplier retail price while preserving thin flight spreads
+    # (8%-18%) and strong wholesale hotel margins (>=18%, strictly below retail market rate).
     if sku.asset_type.value == "FLIGHT":
-        clamped_price = float(
-            np.clip(optimal_price, eff_wholesale_cost * 1.10, eff_wholesale_cost * 1.18)
-        )
+        upper = min(eff_wholesale_cost * 1.18, sku.current_market_price * 0.96)
+        lower = min(upper, eff_wholesale_cost * 1.08)
+        clamped_price = float(np.clip(optimal_price, lower, upper))
     else:
-        clamped_price = float(
-            np.clip(optimal_price, eff_wholesale_cost * 1.18, sku.current_market_price * 1.15)
-        )
+        upper = max(eff_wholesale_cost * 1.06, sku.current_market_price * 0.94)
+        lower = min(upper, eff_wholesale_cost * 1.18)
+        clamped_price = float(np.clip(optimal_price, lower, upper))
     if regime == L2BRegime.PRICE_FRICTION:
         clamped_price = max(eff_wholesale_cost * 1.06, sku.current_market_price * 0.92)
 
     rec_price = clamped_price
     if req.custom_markups and sku.sku_id in req.custom_markups:
         custom_pct = max(1.0, min(80.0, float(req.custom_markups[sku.sku_id])))
-        rec_price = eff_wholesale_cost * (1.0 + custom_pct / 100.0)
+        max_undercut_price = max(eff_wholesale_cost * 1.03, sku.current_market_price * 0.98)
+        rec_price = min(eff_wholesale_cost * (1.0 + custom_pct / 100.0), max_undercut_price)
         price_ratio = rec_price / max(clamped_price, 1.0)
         demand_multiplier = float(np.clip(price_ratio ** clamped_elasticity, 0.15, 1.85))
         uncensored_demand = uncensored_demand * demand_multiplier
@@ -241,4 +255,7 @@ def evaluate_sku_parameters(sku: InventorySKU, req: OptimizationRequest) -> dict
         "rate_lock_days_left": rate_lock_days_left,
         "overbook_buffer_pct": overbook_buffer_pct,
         "channel_ringfence_status": channel_ringfence_status,
+        "seasonal_persona_affinity": persona_affinity,
+        "feedback_adjustment_pct": round((fb_mult - 1.0) * 100.0, 1),
+        "feedback_count": fb_count,
     }

@@ -5,7 +5,9 @@ from typing import List, Optional
 import numpy as np
 from scipy.optimize import LinearConstraint, linprog, milp
 
+from app.engine.comp_set import compute_dynamic_comp_set
 from app.engine.forecaster import SCENARIO_WEIGHTS, classify_travel_period, evaluate_sku_parameters
+from app.engine.persona_learning import SEASON_LABELS, get_learning_telemetry
 from app.engine.velocity_ml import score_portfolio_velocity
 from app.schemas import (
     ActionSignal,
@@ -336,6 +338,7 @@ def optimize_inventory(
         )
 
     params = [evaluate_sku_parameters(sku, req) for sku in raw_skus]
+    comp_set_metrics = compute_dynamic_comp_set(raw_skus, params)
     velocity_metrics, ml_model_r2, ml_model_wape_pct = score_portfolio_velocity(raw_skus, params)
     ml_hot_sku_count = sum(
         1 for v in velocity_metrics if v["velocity_tier"] == VelocityTier.HOT_FAST_BURN
@@ -353,7 +356,9 @@ def optimize_inventory(
     recovered_stockout_units = 0
     milp_z_risk_capital = 0.0
 
-    for i, (sku, p, vel) in enumerate(zip(raw_skus, params, velocity_metrics)):
+    for i, (sku, p, vel, comp) in enumerate(
+        zip(raw_skus, params, velocity_metrics, comp_set_metrics)
+    ):
         eff_cost = p["eff_wholesale_cost"]
         units = int(x_sol[i])
         cap = round(units * eff_cost, 2)
@@ -448,6 +453,17 @@ def optimize_inventory(
                 velocity_tier=vel["velocity_tier"],
                 polling_cadence=vel["polling_cadence"],
                 polling_interval_minutes=vel["polling_interval_minutes"],
+                star_or_cabin=sku.star_or_cabin,
+                location_tag=sku.location_tag,
+                amenity_tags=sku.amenity_tags,
+                comp_set_market_avg=comp["comp_set_market_avg"],
+                comp_set_wholesale_avg=comp["comp_set_wholesale_avg"],
+                agent_undercut_pct=comp["agent_undercut_pct"],
+                hotel_chain=sku.hotel_chain,
+                persona_fit=sku.persona_fit,
+                seasonal_persona_affinity=p["seasonal_persona_affinity"],
+                feedback_adjustment_pct=p["feedback_adjustment_pct"],
+                feedback_count=p["feedback_count"],
             )
         )
 
@@ -499,6 +515,7 @@ def optimize_inventory(
     else:
         status_str = "BELOW_MIN_UNIT_THRESHOLD"
 
+    telemetry = get_learning_telemetry()
     return OptimizationResponse(
         status=status_str,
         input_budget=req.budget,
@@ -523,4 +540,12 @@ def optimize_inventory(
         ml_model_r2=ml_model_r2,
         ml_model_wape_pct=ml_model_wape_pct,
         benchmark=benchmark_data,
+        active_season_profile=SEASON_LABELS[req.season_override],
+        feedback_total_count=telemetry.total_feedback_count,
+        feedback_hit_rate_pct=telemetry.hit_rate_pct,
+        model_learning_status=(
+            f"Fine-Tuned ({telemetry.total_feedback_count} TBO outcomes)"
+            if telemetry.total_feedback_count > 0
+            else "Customer Feed Priors"
+        ),
     )

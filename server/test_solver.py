@@ -262,6 +262,19 @@ def test_ml_velocity_and_warehouse_sync_cadence():
     print(f"  [PASS] ML Velocity (WAPE={resp.ml_model_wape_pct:.1f}%, Hot={resp.ml_hot_sku_count}) & adaptive sync verified.")
 
 
+def test_comp_set_benchmark_and_retail_undercut():
+    print("\n>>> Running Test 13: Dynamic Comp-Set Benchmarking, Metadata Tags & Undercut Pricing...")
+    resp = optimize_inventory(OptimizationRequest(budget=250000.0), get_seed_inventory())
+    for item in resp.allocations:
+        assert item.star_or_cabin != ""
+        assert item.location_tag != ""
+        assert item.comp_set_market_avg > 0.0
+        assert item.comp_set_wholesale_avg > 0.0
+        assert item.agent_undercut_pct >= 0.0
+        assert item.recommended_selling_price < item.current_market_price
+    print("  [PASS] Comp-set peer benchmarks, metadata tags & retail undercut verified.")
+
+
 if __name__ == "__main__":
     print("=================================================================")
     print("   TBO FORWARD MATHEMATICAL OPTIMIZATION CORE TEST HARNESS       ")
@@ -279,6 +292,7 @@ if __name__ == "__main__":
         test_forecast_periods_timing_cost_shock_and_supplier_api()
         test_enterprise_failure_mode_guards()
         test_ml_velocity_and_warehouse_sync_cadence()
+        test_comp_set_benchmark_and_retail_undercut()
         print("\n=================================================================")
         print("   ALL 10 RED-TEAM TEST SUITES PASSED FLAWLESSLY (100% GREEN)    ")
         print("=================================================================")

@@ -1,4 +1,6 @@
 import type {
+  BlockFeedbackRequest,
+  ModelLearningTelemetry,
   OptimizationRequest,
   OptimizationResponse,
   SupplierIntegrationPayload,
@@ -32,7 +34,14 @@ async function apiRequest<T>(
       }
 
       const errBody = await res.json().catch(() => null);
-      const detail = errBody?.detail ? String(errBody.detail) : `HTTP ${res.status}`;
+      let detail = `HTTP ${res.status}`;
+      if (Array.isArray(errBody?.detail)) {
+        detail = errBody.detail
+          .map((e: { msg?: string }) => (e?.msg ? String(e.msg) : JSON.stringify(e)))
+          .join('; ');
+      } else if (errBody?.detail) {
+        detail = String(errBody.detail);
+      }
       if (res.status >= 400 && res.status < 500) {
         throw new Error(detail);
       }
@@ -80,4 +89,20 @@ export function uploadInventoryCsv(
 
 export function resetInventory(): Promise<{ count: number; dataset_name: string }> {
   return apiRequest('inventory/reset', 'POST');
+}
+
+export function fetchLearningTelemetry(
+  signal?: AbortSignal
+): Promise<ModelLearningTelemetry> {
+  return apiRequest<ModelLearningTelemetry>('learning-telemetry', 'GET', undefined, signal);
+}
+
+export function submitBlockFeedback(
+  payload: BlockFeedbackRequest
+): Promise<ModelLearningTelemetry> {
+  return apiRequest<ModelLearningTelemetry>('feedback', 'POST', payload);
+}
+
+export function resetBlockFeedback(): Promise<ModelLearningTelemetry> {
+  return apiRequest<ModelLearningTelemetry>('feedback/reset', 'POST');
 }

@@ -16,6 +16,7 @@ export function AnalyticsView({
   onSelectSku,
 }: AnalyticsViewProps) {
   const [leaderboardMode, setLeaderboardMode] = useState<LeaderboardMode>('requests');
+
   const destinationBreakdown = useMemo(() => {
     const map = new Map<string, { capital: number; profit: number; units: number }>();
     for (const item of data.allocations) {
@@ -133,33 +134,50 @@ export function AnalyticsView({
   }, [data.allocations, leaderboardMode]);
 
   return (
-    <div className="space-y-5">
-      {/* Top 2-Column Executive Summary: Destination Cap & Travel Window Split */}
-      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] lg:grid-cols-2">
-        {/* 1. Destination Concentration Cap */}
-        <section className="bg-[#0F0F12] p-5">
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold tracking-[-0.03em] text-[var(--text-hero)] sm:text-2xl">
+          Portfolio Risk & Feed Analytics
+        </h1>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
+          Destination concentration caps, travel window allocation, supplier feed cadence, and MILP benchmark alpha.
+        </p>
+      </div>
+
+      {/* Top 2-Column Executive Summary */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--border-main)] rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <section className="p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-100">Destination Capital Exposure</h2>
-            <span className="font-mono text-xs text-zinc-400 tabular-nums">
-              Cap: {capPct.toFixed(0)}% max
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
+              Destination Capital Exposure
+            </h2>
+            <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
+              Cap {capPct.toFixed(0)}% max
             </span>
           </div>
-          <div className="mt-3.5 space-y-2.5">
+          <div className="mt-4 space-y-3">
             {destinationBreakdown.length === 0 ? (
-              <p className="text-xs text-zinc-500">No capital allocated under current filters.</p>
+              <p className="text-xs text-[var(--text-faint)]">No capital allocated under current filters.</p>
             ) : (
               destinationBreakdown.map((row) => (
-                <div key={row.destination} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs tabular-nums">
-                    <span className="font-medium text-zinc-200">{row.destination}</span>
-                    <span className="font-mono text-zinc-400">
-                      {formatCurrency(row.capital)} ({row.sharePct.toFixed(1)}%)
+                <div key={row.destination} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between tabular-nums">
+                    <span className="text-[13.5px] font-medium text-[var(--text-body)]">
+                      {row.destination}
                     </span>
+                    <div className="text-right">
+                      <span className="text-[14px] font-semibold text-[var(--text-hero)]">
+                        {formatCurrency(row.capital)}
+                      </span>
+                      <span className="ml-2 text-[11px] text-[var(--text-faint)]">
+                        {row.sharePct.toFixed(1)}%
+                      </span>
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div className="h-[3px] w-full bg-[var(--border-main)]">
                     <div
-                      className={`h-full rounded-full ${
-                        row.sharePct > capPct + 0.5 ? 'bg-amber-400' : 'bg-emerald-500'
+                      className={`h-full ${
+                        row.sharePct > capPct + 0.5 ? 'bg-[var(--warn-text)]' : 'bg-[var(--accent-solid)]'
                       }`}
                       style={{ width: `${Math.min(100, row.sharePct)}%` }}
                     />
@@ -170,25 +188,28 @@ export function AnalyticsView({
           </div>
         </section>
 
-        {/* 2. Travel Period Allocation */}
-        <section className="bg-[#0F0F12] p-5">
-          <h2 className="text-sm font-semibold text-zinc-100">Travel Window Distribution</h2>
-          <div className="mt-3.5 space-y-2">
+        <section className="p-5">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
+            Travel Window Distribution
+          </h2>
+          <div className="mt-4 divide-y divide-[var(--border-soft)] border-y border-[var(--border-soft)]">
             {periodBreakdown.length === 0 ? (
-              <p className="text-xs text-zinc-500">No active travel windows committed.</p>
+              <p className="py-3 text-xs text-[var(--text-faint)]">No active travel windows committed.</p>
             ) : (
               periodBreakdown.map((row) => (
                 <div
                   key={row.period}
-                  className="flex items-center justify-between rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-xs tabular-nums"
+                  className="flex items-center justify-between py-2.5 tabular-nums"
                 >
                   <div>
-                    <p className="font-medium text-zinc-200">{row.period}</p>
-                    <p className="text-[10px] text-zinc-500">{row.count} committed blocks</p>
+                    <p className="text-[13.5px] font-medium text-[var(--text-body)]">{row.period}</p>
+                    <p className="text-[11px] text-[var(--text-faint)]">{row.count} committed blocks</p>
                   </div>
-                  <div className="text-right font-mono">
-                    <p className="text-zinc-100">{formatCurrency(row.capital)}</p>
-                    <p className="text-[10px] text-emerald-400">
+                  <div className="text-right">
+                    <p className="text-[14px] font-semibold text-[var(--text-hero)]">
+                      {formatCurrency(row.capital)}
+                    </p>
+                    <p className="text-[11px] font-medium text-[var(--accent-text)]">
                       +{formatCurrency(row.profit)} net
                     </p>
                   </div>
@@ -200,17 +221,17 @@ export function AnalyticsView({
       </div>
 
       {/* Highest Agent Booking Requests & Adaptive Supplier Allotment Feed Chart */}
-      <section className="rounded-lg border border-white/[0.08] bg-[#0F0F12] p-5">
+      <section className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-sm font-semibold text-[var(--text-hero)]">
               Highest Agent Booking Requests & Supplier Feed Cadence
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Demand forecast (<span className="font-mono text-zinc-200">WAPE {data.ml_model_wape_pct ?? 11.2}%</span>) ranks hotel/flight allotment burn velocity so fast-selling blocks poll supplier APIs every 5m with early pre-buy alerts while cold blocks sweep weekly.
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Demand forecast (<span className="font-semibold text-[var(--text-hero)]">WAPE {data.ml_model_wape_pct ?? 11.2}%</span>) ranks hotel/flight allotment burn velocity so fast-selling blocks poll supplier APIs every 5m with early pre-buy alerts while cold blocks sweep weekly.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5">
             {(
               [
                 ['requests', 'Top Agent Requests'],
@@ -222,10 +243,10 @@ export function AnalyticsView({
                 key={mode}
                 type="button"
                 onClick={() => setLeaderboardMode(mode)}
-                className={`btn-tactile rounded border px-2.5 py-1 text-xs font-medium ${
+                className={`btn-tactile rounded-[6px] px-2.5 py-1 text-xs font-medium ${
                   leaderboardMode === mode
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                    : 'border-white/[0.08] bg-[#16161A] text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[var(--bg-hover)] text-[var(--text-hero)]'
+                    : 'text-[var(--text-faint)] hover:text-[var(--text-hero)]'
                 }`}
               >
                 {label}
@@ -234,23 +255,23 @@ export function AnalyticsView({
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 divide-x divide-y divide-[var(--border-soft)] rounded-[6px] border border-[var(--border-main)] sm:grid-cols-4 sm:divide-y-0">
           {(['HOT_FAST_BURN', 'WARM_STEADY', 'SLOW_BATCH', 'COLD_DORMANT'] as const).map(
             (tier) => {
               const meta = VELOCITY_TIER_META[tier];
               return (
-                <div
-                  key={tier}
-                  className="rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-xs tabular-nums"
-                >
+                <div key={tier} className="bg-[var(--bg-subtle)] px-4 py-3 tabular-nums">
                   <div className="flex items-center justify-between">
-                    <span className="text-zinc-400">{meta.label}</span>
-                    <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${meta.classes}`}>
+                    <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                      {meta.label}
+                    </span>
+                    <span className={`rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${meta.classes}`}>
                       {meta.syncLabel}
                     </span>
                   </div>
-                  <p className="mt-1 font-mono text-lg font-semibold text-zinc-100">
-                    {syncDistribution[tier]} SKUs
+                  <p className="mt-1.5 text-[24px] font-semibold tracking-[-0.03em] text-[var(--text-hero)]">
+                    {syncDistribution[tier]}
+                    <span className="ml-1.5 text-xs font-normal text-[var(--text-faint)]">blocks</span>
                   </p>
                 </div>
               );
@@ -258,9 +279,9 @@ export function AnalyticsView({
           )}
         </div>
 
-        <div className="mt-4 space-y-1.5">
+        <div className="mt-4 divide-y divide-[var(--border-soft)] border-y border-[var(--border-main)]">
           {rankedLeaderboard.length === 0 ? (
-            <p className="text-xs text-zinc-500">No SKUs in selected velocity segment.</p>
+            <p className="py-3 text-xs text-[var(--text-faint)]">No SKUs in selected velocity segment.</p>
           ) : (
             rankedLeaderboard.map((item) => {
               const meta = VELOCITY_TIER_META[item.velocity_tier];
@@ -270,34 +291,43 @@ export function AnalyticsView({
                   key={item.sku_id}
                   type="button"
                   onClick={() => onSelectSku?.(item.sku_id)}
-                  className="btn-tactile block w-full rounded-md border border-white/[0.06] bg-[#16161A] px-3 py-2 text-left transition-colors hover:border-white/[0.14]"
+                  className="btn-tactile block w-full py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="font-mono text-[10px] text-zinc-500">{item.sku_id}</span>
-                      <span className="truncate font-medium text-zinc-100">{item.name}</span>
-                      <span className="hidden text-[11px] text-zinc-500 sm:inline">
-                        ({item.destination})
+                  <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--text-hero)]">
+                        {item.name}
+                      </span>
+                      <span className="font-mono text-[11px] uppercase text-[var(--text-faint)]">
+                        {item.sku_id}
+                      </span>
+                      <span className="hidden text-[11px] text-[var(--text-faint)] sm:inline">
+                        · {item.destination}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
-                      <span className="text-zinc-300">
-                        {formatInteger(item.search_volume)} req · {item.ml_daily_burn_rate.toFixed(1)} u/d
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-[11.5px] text-[var(--text-muted)]">
+                        {formatInteger(item.search_volume)} req
                       </span>
-                      <span className="text-zinc-400">{item.days_of_supply.toFixed(0)}d supply</span>
-                      <span className={`rounded border px-1.5 py-0.5 text-[10px] ${meta.classes}`}>
+                      <span className="text-[13.5px] font-semibold text-[var(--text-hero)]">
+                        {item.ml_daily_burn_rate.toFixed(1)} u/day
+                      </span>
+                      <span className="text-[12px] text-[var(--text-muted)]">
+                        {item.days_of_supply.toFixed(0)}d supply
+                      </span>
+                      <span className={`rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium ${meta.classes}`}>
                         {meta.syncLabel}
                       </span>
                     </div>
                   </div>
-                  <div className="mt-1.5 flex items-center gap-2.5">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                  <div className="mt-2 flex items-center gap-2.5">
+                    <div className="h-[3px] flex-1 bg-[var(--border-main)]">
                       <div
-                        className={`h-full rounded-full ${meta.barClass}`}
+                        className={`h-full ${meta.barClass}`}
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>
-                    <span className="w-12 text-right font-mono text-[10px] text-zinc-400 tabular-nums">
+                    <span className="w-12 text-right text-[11px] text-[var(--text-faint)] tabular-nums">
                       {item.order_request_pressure_score.toFixed(0)} idx
                     </span>
                   </div>
@@ -308,105 +338,112 @@ export function AnalyticsView({
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] lg:grid-cols-2">
-      {/* 3. Benchmark vs Naive Greedy */}
-      <section className="bg-[#0F0F12] p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            MILP Solver vs. Naive Greedy Baseline
-          </h2>
-          <span className="font-mono text-xs text-blue-300 tabular-nums">
-            Shadow: ${data.shadow_price_per_1k.toFixed(0)}/$1K
-          </span>
-        </div>
+      {/* Bottom 2-Column Benchmark & Failure-Mode Scorecard */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--border-main)] rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <section className="p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
+              MILP Solver vs. Naive Greedy Baseline
+            </h2>
+            <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
+              Shadow ${data.shadow_price_per_1k.toFixed(0)}/$1K
+            </span>
+          </div>
 
-        {milp && naive ? (
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-md border border-emerald-500/30 bg-[#16161A] p-3.5 text-xs tabular-nums">
-              <p className="font-semibold text-emerald-400">TBO Forward MILP</p>
-              <p className="mt-2 font-mono text-lg font-semibold text-zinc-100">
-                {formatCurrency(milp.expected_profit)}
+          {milp && naive ? (
+            <div className="mt-4 grid grid-cols-1 divide-y divide-[var(--border-soft)] rounded-[6px] border border-[var(--border-main)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <div className="bg-[var(--bg-subtle)] p-4 tabular-nums">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-text)]">
+                  TBO Forward MILP
+                </p>
+                <p className="mt-2 text-[24px] font-semibold tracking-[-0.03em] text-[var(--text-hero)]">
+                  {formatCurrency(milp.expected_profit)}
+                </p>
+                <p className="mt-1 text-[12.5px] font-medium text-[var(--text-body)]">
+                  {milp.expected_roi_pct.toFixed(1)}% ROI · {formatCurrency(milp.total_allocated)}
+                </p>
+                <p className="mt-1.5 text-[11px] text-[var(--text-faint)]">
+                  Spoilage {formatCurrency(milp.spoilage_write_off)} · Mirage {formatCurrency(milp.mirage_wasted_capital)}
+                </p>
+              </div>
+
+              <div className="p-4 tabular-nums">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                  Naive Greedy Baseline
+                </p>
+                <p className="mt-2 text-[24px] font-semibold tracking-[-0.03em] text-[var(--text-muted)]">
+                  {formatCurrency(naive.expected_profit)}
+                </p>
+                <p className="mt-1 text-[12.5px] text-[var(--text-muted)]">
+                  {naive.expected_roi_pct.toFixed(1)}% ROI · {formatCurrency(naive.total_allocated)}
+                </p>
+                <p className="mt-1.5 text-[11px] text-[var(--danger-text)]">
+                  Spoilage {formatCurrency(naive.spoilage_write_off)} · Mirage {formatCurrency(naive.mirage_wasted_capital)}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-4 text-xs text-[var(--text-faint)]">Benchmark telemetry unavailable.</p>
+          )}
+        </section>
+
+        <section className="p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-faint)]">
+              Failure-Mode Prevention & L2B Audit
+            </h2>
+            <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
+              Overbook +{guardSummary.avgOverbookPct.toFixed(1)}%
+            </span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 divide-x divide-y divide-[var(--border-soft)] rounded-[6px] border border-[var(--border-main)] tabular-nums">
+            <div className="p-4">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                Mirage Capital Saved
               </p>
-              <p className="mt-1 text-zinc-400">
-                ROI {milp.expected_roi_pct.toFixed(1)}% · Capital{' '}
-                {formatCurrency(milp.total_allocated)}
+              <p className="mt-1.5 text-[22px] font-semibold tracking-[-0.03em] text-[var(--text-hero)]">
+                {formatCurrency(data.mirage_capital_saved_usd)}
               </p>
-              <p className="mt-1 text-[11px] text-zinc-500">
-                Spoilage: {formatCurrency(milp.spoilage_write_off)} · Mirage waste:{' '}
-                {formatCurrency(milp.mirage_wasted_capital)}
+              <p className="mt-0.5 text-[11px] text-[var(--text-faint)]">
+                {l2bSummary.mirage} L2B traps blocked
               </p>
             </div>
-
-            <div className="rounded-md border border-white/[0.08] bg-[#16161A] p-3.5 text-xs tabular-nums">
-              <p className="font-semibold text-zinc-400">Naive Greedy Baseline</p>
-              <p className="mt-2 font-mono text-lg font-semibold text-zinc-300">
-                {formatCurrency(naive.expected_profit)}
+            <div className="p-4">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                Buffer Hoarding Avoided
               </p>
-              <p className="mt-1 text-zinc-400">
-                ROI {naive.expected_roi_pct.toFixed(1)}% · Capital{' '}
-                {formatCurrency(naive.total_allocated)}
+              <p className="mt-1.5 text-[22px] font-semibold tracking-[-0.03em] text-[var(--accent-text)]">
+                {formatCurrency(data.buffer_hoarding_avoided_usd)}
               </p>
-              <p className="mt-1 text-[11px] text-red-400">
-                Spoilage: {formatCurrency(naive.spoilage_write_off)} · Mirage waste:{' '}
-                {formatCurrency(naive.mirage_wasted_capital)}
+              <p className="mt-0.5 text-[11px] text-[var(--text-faint)]">
+                {guardSummary.zVolatileCount} volatile lots curbed
+              </p>
+            </div>
+            <div className="p-4">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                Ring-Fenced Flex Wash
+              </p>
+              <p className="mt-1.5 text-[16px] font-semibold text-[var(--text-hero)]">
+                {formatCurrency(guardSummary.flexWashCap)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--text-faint)]">
+                Firm locked {formatCurrency(guardSummary.firmCap)}
+              </p>
+            </div>
+            <div className="p-4">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">
+                Shortage vs. Distress
+              </p>
+              <p className="mt-1.5 text-[16px] font-semibold text-[var(--text-hero)]">
+                {l2bSummary.shortage} shortage · {l2bSummary.distress} distress
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--text-faint)]">
+                {l2bSummary.stable} stable flow SKUs
               </p>
             </div>
           </div>
-        ) : (
-          <p className="mt-4 text-xs text-zinc-500">Benchmark telemetry unavailable.</p>
-        )}
-      </section>
-
-      {/* 4. Industry Failure-Mode Prevention & L2B Audit */}
-      <section className="bg-[#0F0F12] p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Failure-Mode Prevention & L2B Audit
-          </h2>
-          <span className="font-mono text-xs text-emerald-400 tabular-nums">
-            Avg Overbook Offset +{guardSummary.avgOverbookPct.toFixed(1)}%
-          </span>
-        </div>
-        <div className="mt-4 grid grid-cols-2 gap-3 text-xs tabular-nums">
-          <div className="rounded-md border border-white/[0.06] bg-[#16161A] p-3">
-            <p className="text-zinc-400">Mirage Capital Saved</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-amber-400">
-              {formatCurrency(data.mirage_capital_saved_usd)}
-            </p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">
-              {l2bSummary.mirage} L2B friction traps blocked
-            </p>
-          </div>
-          <div className="rounded-md border border-white/[0.06] bg-[#16161A] p-3">
-            <p className="text-zinc-400">Buffer Hoarding Avoided</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-emerald-400">
-              {formatCurrency(data.buffer_hoarding_avoided_usd)}
-            </p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">
-              {guardSummary.zVolatileCount} Z-class / unhedged lots curbed
-            </p>
-          </div>
-          <div className="rounded-md border border-white/[0.06] bg-[#16161A] p-3">
-            <p className="text-zinc-400">Ring-Fenced Flex Wash</p>
-            <p className="mt-1 font-mono text-base font-semibold text-zinc-100">
-              {formatCurrency(guardSummary.flexWashCap)}
-            </p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">
-              Firm locked: {formatCurrency(guardSummary.firmCap)}
-            </p>
-          </div>
-          <div className="rounded-md border border-white/[0.06] bg-[#16161A] p-3">
-            <p className="text-zinc-400">Shortage vs. Distress</p>
-            <p className="mt-1 font-mono text-base font-semibold text-zinc-200">
-              {l2bSummary.shortage} shortage · {l2bSummary.distress} distress
-            </p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">
-              {l2bSummary.stable} stable conversion SKUs
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
+        </section>
+      </div>
     </div>
   );
 }
