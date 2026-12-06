@@ -339,3 +339,29 @@ class ModelLearningTelemetry(BaseModel):
     persona_season_weights: Dict[str, float]
     sku_multipliers: Dict[str, float]
     recent_feedback: List[BlockFeedbackRecord]
+
+
+class SignUpRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+    organization: str = Field(default="TBO Partner Desk", min_length=2, max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AuthUser(BaseModel):
+    user_id: str
+    full_name: str
+    email: str
+    organization: str
+    role: str = "PROCUREMENT_LEAD"
+
+
+class AuthSessionResponse(BaseModel):
+    token: str
+    expires_at: str
+    user: AuthUser

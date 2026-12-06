@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
-import { fetchSupplierPayload, optimizeInventory } from './api/tboApi';
+import {
+  fetchSupplierPayload,
+  logoutUser,
+  optimizeInventory,
+  validateSession,
+} from './api/tboApi';
 import { AnalyticsView } from './components/AnalyticsView';
 import { DataIngestionView } from './components/DataIngestionView';
 import { DecisionRadarView } from './components/DecisionRadarView';
@@ -9,15 +14,23 @@ import { SupplierPayloadModal } from './components/Modals';
 import { NavRail } from './components/NavRail';
 import { SkuInspectorDrawer } from './components/SkuInspectorDrawer';
 import { TopHeader } from './components/TopHeader';
+import { SiteLoader } from './components/MetrivoMotion';
+import { AuthPage } from './pages/AuthPage';
+import { LandingPage } from './pages/LandingPage';
 import type {
   ActiveStep,
   AllocationLineItem,
   AsyncState,
+  AuthSessionResponse,
+  AuthUser,
   OptimizationRequest,
   OptimizationResponse,
   SupplierIntegrationPayload,
 } from './types';
 import { exportPurchaseOrdersCsv } from './utils/csvExport';
+import { type AppRoute, navigateTo, resolveCurrentRoute, ROUTES } from './utils/router';
+
+const SESSION_TOKEN_KEY = 'tbo-session-token';
 
 const DEFAULT_PARAMS: OptimizationRequest = {
   budget: 500000,
@@ -41,6 +54,16 @@ export function App() {
       return 'dark';
     }
   });
+  const [route, setRoute] = useState<AppRoute>(() => resolveCurrentRoute());
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [sessionToken, setSessionToken] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(SESSION_TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [activeStep, setActiveStep] = useState<ActiveStep>('radar');
   const [params, setParams] = useState<OptimizationRequest>(DEFAULT_PARAMS);
   const [lockedLots, setLockedLots] = useState<Record<string, number>>({});
@@ -53,6 +76,29 @@ export function App() {
   const [selectedSkuId, setSelectedSkuId] = useState<string | null>(null);
   const [supplierModalState, setSupplierModalState] =
     useState<AsyncState<SupplierIntegrationPayload> | null>(null);
+  const [docAndFontsReady, setDocAndFontsReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let timeoutId = 0;
+    const waitDoc =
+      document.readyState === 'complete'
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            window.addEventListener('load', () => resolve(), { once: true });
+          });
+    const waitFonts = document.fonts?.ready ?? Promise.resolve();
+    const fallbackTimeout = new Promise<void>((resolve) => {
+      timeoutId = window.setTimeout(resolve, 6000);
+    });
+    void Promise.race([Promise.all([waitDoc, waitFonts]), fallbackTimeout]).then(() => {
+      if (active) setDocAndFontsReady(true);
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -62,6 +108,81 @@ export function App() {
       // Ignore storage failures in restricted contexts
     }
   }, [theme]);
+
+  useEffect(() => {
+    const syncRoute = () => setRoute(resolveCurrentRoute());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sessionToken) {
+      setCurrentUser(null);
+      setAuthStatus('unauthenticated');
+      return;
+    }
+    const controller = new AbortController();
+    setAuthStatus('checking');
+    validateSession(sessionToken, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setCurrentUser(res.user);
+          setAuthStatus('authenticated');
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        try {
+          window.localStorage.removeItem(SESSION_TOKEN_KEY);
+        } catch {
+          // ignore
+        }
+        setSessionToken(null);
+        setCurrentUser(null);
+        setAuthStatus('unauthenticated');
+      });
+    return () => controller.abort();
+  }, [sessionToken]);
+
+  useEffect(() => {
+    if (route === 'dashboard' && authStatus === 'unauthenticated') {
+      navigateTo(ROUTES.login, true);
+    } else if ((route === 'login' || route === 'signup') && authStatus === 'authenticated') {
+      navigateTo(ROUTES.dashboard, true);
+    }
+  }, [route, authStatus]);
+
+  const handleAuthSuccess = useCallback((session: AuthSessionResponse) => {
+    try {
+      window.localStorage.setItem(SESSION_TOKEN_KEY, session.token);
+    } catch {
+      // ignore
+    }
+    setSessionToken(session.token);
+    setCurrentUser(session.user);
+    setAuthStatus('authenticated');
+    navigateTo(ROUTES.dashboard);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    const token = sessionToken;
+    if (token) {
+      void logoutUser(token).catch(() => undefined);
+    }
+    try {
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+    setSessionToken(null);
+    setCurrentUser(null);
+    setAuthStatus('unauthenticated');
+    navigateTo(ROUTES.home);
+  }, [sessionToken]);
 
   const effectiveRequest = useMemo<OptimizationRequest>(
     () => ({
@@ -73,6 +194,9 @@ export function App() {
   );
 
   useEffect(() => {
+    if (route !== 'dashboard' || authStatus !== 'authenticated') {
+      return;
+    }
     const controller = new AbortController();
     const timerId = window.setTimeout(() => {
       setOptState((prev) => ({
@@ -101,7 +225,7 @@ export function App() {
       window.clearTimeout(timerId);
       controller.abort();
     };
-  }, [effectiveRequest, reloadNonce]);
+  }, [effectiveRequest, reloadNonce, route, authStatus]);
 
   const optData =
     optState.status === 'success' ? optState.data : optState.previous;
@@ -165,8 +289,71 @@ export function App() {
     setReloadNonce((n) => n + 1);
   }, []);
 
-  return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-hero)] md:h-screen md:flex-row md:overflow-hidden">
+  const toggleTheme = useCallback(
+    () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+    [],
+  );
+
+  let viewContent: ReactNode;
+
+  if (route === 'home') {
+    viewContent = (
+      <LandingPage
+        theme={theme}
+        currentUser={currentUser}
+        onToggleTheme={toggleTheme}
+      />
+    );
+  } else if (route === 'login' || route === 'signup') {
+    viewContent = (
+      <AuthPage
+        mode={route}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthSuccess={handleAuthSuccess}
+      />
+    );
+  } else if (route === 'not_found') {
+    viewContent = (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 text-center text-[var(--text-hero)]">
+        <p className="font-mono text-xs uppercase tracking-[0.08em] text-[var(--accent-text)]">404</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-[-0.03em]">Page not found</h1>
+        <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+          Use one of the valid workspace routes below.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <a
+            href={ROUTES.home}
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo(ROUTES.home);
+            }}
+            className="rounded-[6px] border border-[var(--border-main)] bg-[var(--bg-panel)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+          >
+            Home (/)
+          </a>
+          <a
+            href={currentUser ? ROUTES.dashboard : ROUTES.login}
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo(currentUser ? ROUTES.dashboard : ROUTES.login);
+            }}
+            className="rounded-[6px] bg-[var(--accent-solid)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-solid-fg)] hover:bg-[var(--accent-solid-hover)]"
+          >
+            {currentUser ? 'Dashboard (/dashboard)' : 'Sign In (/login)'}
+          </a>
+        </div>
+      </div>
+    );
+  } else if (authStatus !== 'authenticated') {
+    viewContent = (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+        Validating workspace session...
+      </div>
+    );
+  } else {
+    viewContent = (
+      <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-hero)] md:h-screen md:flex-row md:overflow-hidden">
       <NavRail
         activeStep={activeStep}
         totalBlocks={totalBlocks}
@@ -179,7 +366,8 @@ export function App() {
           lockedCount={lockedCount}
           hasData={Boolean(optData)}
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          currentUser={currentUser}
+          onToggleTheme={toggleTheme}
           onUnlockAll={() => setLockedLots({})}
           onExportCsv={() => {
             if (optData) {
@@ -187,6 +375,7 @@ export function App() {
             }
           }}
           onOpenSupplierModal={handleOpenSupplierModal}
+          onLogout={handleLogout}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-5 p-4 sm:p-6">
@@ -273,6 +462,22 @@ export function App() {
         />
       )}
     </div>
+    );
+  }
+
+  const isAppReady =
+    docAndFontsReady &&
+    authStatus !== 'checking' &&
+    (route !== 'dashboard' ||
+      authStatus !== 'authenticated' ||
+      optState.status !== 'loading' ||
+      optData !== undefined);
+
+  return (
+    <>
+      <SiteLoader brand="TBO Forward" duration={3.0} ready={isAppReady} />
+      {viewContent}
+    </>
   );
 }
 

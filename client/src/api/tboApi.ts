@@ -1,8 +1,12 @@
 import type {
+  AuthSessionResponse,
+  AuthUser,
   BlockFeedbackRequest,
+  LoginRequest,
   ModelLearningTelemetry,
   OptimizationRequest,
   OptimizationResponse,
+  SignUpRequest,
   SupplierIntegrationPayload,
   WashClauseSimRequest,
   WashClauseSimResponse,
@@ -16,15 +20,20 @@ async function apiRequest<T>(
   endpoint: string,
   method: 'GET' | 'POST' = 'POST',
   payload?: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  bearerToken?: string
 ): Promise<T> {
   let lastError: unknown = null;
+
+  const headers: Record<string, string> = {};
+  if (payload !== undefined) headers['Content-Type'] = 'application/json';
+  if (bearerToken) headers['Authorization'] = `Bearer ${bearerToken}`;
 
   for (const base of API_BASE_URLS) {
     try {
       const res = await fetch(`${base}/${endpoint}`, {
         method,
-        headers: payload !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
         body: payload !== undefined ? JSON.stringify(payload) : undefined,
         signal,
       });
@@ -105,4 +114,23 @@ export function submitBlockFeedback(
 
 export function resetBlockFeedback(): Promise<ModelLearningTelemetry> {
   return apiRequest<ModelLearningTelemetry>('feedback/reset', 'POST');
+}
+
+export function signupUser(payload: SignUpRequest): Promise<AuthSessionResponse> {
+  return apiRequest<AuthSessionResponse>('auth/signup', 'POST', payload);
+}
+
+export function loginUser(payload: LoginRequest): Promise<AuthSessionResponse> {
+  return apiRequest<AuthSessionResponse>('auth/login', 'POST', payload);
+}
+
+export function validateSession(
+  token: string,
+  signal?: AbortSignal
+): Promise<{ user: AuthUser; expires_at: string }> {
+  return apiRequest<{ user: AuthUser; expires_at: string }>('auth/me', 'GET', undefined, signal, token);
+}
+
+export function logoutUser(token: string): Promise<{ status: string }> {
+  return apiRequest<{ status: string }>('auth/logout', 'POST', undefined, undefined, token);
 }

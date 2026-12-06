@@ -197,6 +197,32 @@ export interface ModelLearningTelemetry {
   recent_feedback: BlockFeedbackRecord[];
 }
 
+export interface AuthUser {
+  user_id: string;
+  full_name: string;
+  email: string;
+  organization: string;
+  role: string;
+}
+
+export interface AuthSessionResponse {
+  token: string;
+  expires_at: string;
+  user: AuthUser;
+}
+
+export interface SignUpRequest {
+  full_name: string;
+  email: string;
+  password: string;
+  organization?: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
 export interface WashClauseParams {
   contract_a_discount_pct: number;
   contract_b_discount_pct: number;
