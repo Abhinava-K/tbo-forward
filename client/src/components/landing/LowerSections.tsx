@@ -74,7 +74,7 @@ export function IntegrationHubSection({ primaryHref }: { primaryHref: string }) 
 
   return (
     <section className="border-b border-[var(--border-light)] bg-[var(--bg-white)] px-6 py-[96px] sm:px-10 lg:py-[128px]">
-      <div className="mx-auto max-w-[1160px]">
+      <div className="mx-auto max-w-[1240px]">
         <div className="mx-auto flex max-w-[660px] flex-col items-center gap-4 text-center">
           <SectionEyebrow
             label="Ecosystem"
@@ -303,7 +303,7 @@ export function IntegrationHubSection({ primaryHref }: { primaryHref: string }) 
 export function ProofReceiptSection() {
   return (
     <section className="border-b border-[var(--border-light)] bg-[var(--bg-alabaster)] px-6 py-[96px] sm:px-10 lg:py-[128px]">
-      <div className="mx-auto grid max-w-[1160px] grid-cols-1 gap-12 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
+      <div className="mx-auto grid max-w-[1240px] grid-cols-1 gap-12 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
         {/* Left 58%: Eyebrow, H2, 2x2 Hairline Proof Metrics */}
         <div>
           <SectionEyebrow
@@ -451,7 +451,7 @@ export function PricingSection({
         <circle cx="220" cy="560" r="190" fill="none" stroke="#8AE3AC" strokeWidth="1" />
       </svg>
 
-      <div className="relative z-10 mx-auto max-w-[1160px]">
+      <div className="relative z-10 mx-auto max-w-[1240px]">
         <div className="mx-auto flex max-w-[660px] flex-col items-center gap-4 text-center">
           <SectionEyebrow
             label="Pricing"
@@ -679,7 +679,7 @@ export function FieldNotesSection({ primaryHref }: { primaryHref: string }) {
 
   return (
     <section className="border-b border-[var(--border-light)] bg-[var(--bg-alabaster)] px-6 py-[96px] sm:px-10 lg:py-[128px]">
-      <div className="mx-auto max-w-[1160px]">
+      <div className="mx-auto max-w-[1240px]">
         <div className="max-w-[660px] space-y-4">
           <SectionEyebrow
             label="Field notes"
@@ -817,7 +817,7 @@ export function StickyFaqSection({ primaryHref }: { primaryHref: string }) {
       id="faq"
       className="border-b border-[var(--border-light)] bg-[var(--bg-white)] px-6 py-[96px] sm:px-10 lg:py-[128px]"
     >
-      <div className="mx-auto grid max-w-[1160px] grid-cols-1 gap-10 lg:grid-cols-[0.36fr_0.64fr] lg:items-start">
+      <div className="mx-auto grid max-w-[1240px] grid-cols-1 gap-10 lg:grid-cols-[0.36fr_0.64fr] lg:items-start">
         {/* Left Sticky Header + Support Card */}
         <div className="lg:sticky lg:top-[104px]">
           <SectionEyebrow
@@ -921,7 +921,7 @@ export function ClosingCtaSection({
 
   return (
     <section className="bg-[var(--bg-alabaster)] px-6 pt-[72px] pb-[48px] sm:px-10">
-      <div className="relative mx-auto max-w-[1160px] overflow-hidden rounded-[24px] bg-[#0A281E] px-6 py-[72px] text-center text-white sm:rounded-[32px] sm:px-10 sm:py-[88px]">
+      <div className="relative mx-auto max-w-[1240px] overflow-hidden rounded-[24px] bg-[#0A281E] px-6 py-[72px] text-center text-white sm:rounded-[32px] sm:px-10 sm:py-[88px]">
         <div className="relative z-10 mx-auto max-w-[680px]">
           <WordRevealHeading
             text="Untangle seasonal supply before the next peak opens."
@@ -1029,7 +1029,7 @@ export function FooterSection({ primaryHref }: { primaryHref: string }) {
 
   return (
     <footer className="bg-[var(--bg-alabaster)] pt-8 pb-4 text-[var(--ink-primary)]">
-      <div className="mx-auto max-w-[1160px] px-6 sm:px-10">
+      <div className="mx-auto max-w-[1240px] px-6 sm:px-10">
         <div className="grid grid-cols-1 gap-10 border-t border-[var(--border-light)] pt-12 sm:grid-cols-2 lg:grid-cols-[1.4fr_0.8fr_0.8fr_0.8fr_1.4fr]">
           {/* Brand Column */}
           <div>
@@ -1186,7 +1186,7 @@ export function FooterSection({ primaryHref }: { primaryHref: string }) {
             />
           </div>
           <span className="font-mono text-[11.5px] text-[var(--ink-muted)] tabular-nums">
-            © 2026 TBO Forward · VoyageHack4
+            © 2026 TBO Forward · Allotments &amp; Pricing Desk
           </span>
         </div>
       </div>

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -384,13 +385,15 @@ input[type="range"]::-moz-range-thumb {
 .metrivo-marquee-track-left {
   display: flex;
   width: max-content;
-  animation: metrivo-marquee-left 32s linear infinite;
+  animation: metrivo-marquee-left 36s linear infinite;
+  will-change: transform;
 }
 
 .metrivo-marquee-track-right {
   display: flex;
   width: max-content;
-  animation: metrivo-marquee-right 34s linear infinite;
+  animation: metrivo-marquee-right 36s linear infinite;
+  will-change: transform;
 }
 
 .metrivo-marquee-mask {
@@ -410,26 +413,22 @@ input[type="range"]::-moz-range-thumb {
 @keyframes metrivo-blur-fade-in {
   0% {
     opacity: 0;
-    transform: translateY(6px);
-    filter: blur(5px);
+    transform: translateY(5px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 }
 
 @keyframes metrivo-kanban-enter {
   0% {
     opacity: 0;
-    transform: translateY(10px);
-    filter: blur(6px);
+    transform: translateY(8px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 }
 
@@ -437,25 +436,21 @@ input[type="range"]::-moz-range-thumb {
   0% {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
   100% {
     opacity: 0;
     transform: translateY(-4px);
-    filter: blur(5px);
   }
 }
 
 @keyframes metrivo-toast-in {
   0% {
     opacity: 0;
-    transform: translateY(12px);
-    filter: blur(4px);
+    transform: translateY(10px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 }
 
@@ -464,23 +459,23 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .metrivo-blur-fade-in {
-  animation: metrivo-blur-fade-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, filter;
+  animation: metrivo-blur-fade-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .metrivo-kanban-card-in {
-  animation: metrivo-kanban-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, filter;
+  animation: metrivo-kanban-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .metrivo-kanban-card-out {
   animation: metrivo-kanban-exit 160ms cubic-bezier(0.4, 0, 1, 1) both;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 .metrivo-toast-swap {
   animation: metrivo-toast-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 /* Zero-Stretch StrandsFlow (Hero Inflow/Outflow Canvas + Overlays) */

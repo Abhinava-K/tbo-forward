@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 
 // Module-level StrictMode-safe tracking across React 19 development double-mount.
@@ -138,22 +138,22 @@ export function SiteLoader({
     };
 
     const tick = (now: number) => {
-      const elapsed = now - (loaderOriginTs ?? now);
-      const rawRatio = Math.min(1, elapsed / minDurationMs);
+      const elapsed = Math.max(0, now - (loaderOriginTs ?? now));
+      const rawRatio = Math.max(0, Math.min(1, elapsed / minDurationMs));
 
       if (rawRatio < 1) {
-        // Smooth ease-out curve through 96% over the mandatory 3s baseline
-        const eased = 1 - Math.pow(1 - rawRatio, 2.35);
-        setProgress(Math.min(96, eased * 96));
+        // Smooth 0% -> 100% (or 98% if still waiting on async ready) without jumps
+        const ceiling = readyRef.current ? 100 : 98;
+        const eased = 1 - Math.pow(1 - rawRatio, 2.15);
+        setProgress(Math.max(0, Math.min(ceiling, eased * ceiling)));
         rafId = requestAnimationFrame(tick);
         return;
       }
 
       if (!readyRef.current) {
-        // Actual data/fonts still loading beyond 3s: hold smoothly in 96-99.4% until ready
-        const overtimeSec = (elapsed - minDurationMs) / 1000;
-        const asymptotic = 96 + 3.4 * (1 - Math.exp(-overtimeSec * 0.9));
-        setProgress(Math.min(99.4, asymptotic));
+        const overtimeSec = Math.max(0, (elapsed - minDurationMs) / 1000);
+        const asymptotic = 98 + 1.8 * (1 - Math.exp(-overtimeSec * 1.1));
+        setProgress(Math.min(99.8, asymptotic));
         rafId = requestAnimationFrame(tick);
         return;
       }
@@ -446,19 +446,17 @@ export function SectionEyebrow({
   return (
     <div className="inline-flex items-center gap-[8px]">
       <span
-        className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] ${
-          darkSurface
-            ? 'bg-[rgba(138,227,172,0.16)] text-[var(--accent-mint)]'
-            : 'bg-[var(--accent-mint-soft)] text-[var(--accent-emerald)]'
-        }`}
+        className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] ${darkSurface
+          ? 'bg-[rgba(138,227,172,0.16)] text-[var(--accent-mint)]'
+          : 'bg-[var(--accent-mint-soft)] text-[var(--accent-emerald)]'
+          }`}
       >
         {icon}
       </span>
       <BinaryScrambleText
         text={label}
-        className={`text-[12.5px] font-medium tracking-[-0.005em] ${
-          darkSurface ? 'text-[#8AE3AC]/90' : 'text-[var(--ink-muted)]'
-        }`}
+        className={`text-[12.5px] font-medium tracking-[-0.005em] ${darkSurface ? 'text-[#8AE3AC]/90' : 'text-[var(--ink-muted)]'
+          }`}
       />
     </div>
   );
@@ -1060,7 +1058,296 @@ export function AnimatedMetricValue({
 }
 
 /* -------------------------------------------------------------------------- */
-/* 8. ChannelFlowCanvas — Exact homepage/ ChannelFlow.tsx Implementation      */
+/* 9. TerrainFigure — Isometric 81-Pillar 3D Hairline Plinth Figure           */
+/* -------------------------------------------------------------------------- */
+
+interface TerrainFigureProps {
+  /** Controls how wide/tall the pointer ripple rises (0.0 to 1.0, default 1.0). */
+  intensity?: number;
+  play?: boolean;
+  className?: string;
+}
+
+const TERRAIN_GRID = 9;
+const TERRAIN_STEP = 17.5;
+const PILLAR_HALF = 5.4;
+const TERRAIN_ORIGIN_X = 190;
+const TERRAIN_ORIGIN_Y = 154;
+
+function isoProject(gx: number, gy: number, z = 0): { x: number; y: number } {
+  const cx = gx - (TERRAIN_GRID - 1) / 2;
+  const cy = gy - (TERRAIN_GRID - 1) / 2;
+  return {
+    x: TERRAIN_ORIGIN_X + (cx - cy) * TERRAIN_STEP * 0.96,
+    y: TERRAIN_ORIGIN_Y + (cx + cy) * TERRAIN_STEP * 0.5 - z,
+  };
+}
+
+function restingDuneHeight(_gx: number, _gy: number): number {
+  return 8;
+}
+
+function roundedPolyPath(pts: Array<{ x: number; y: number }>, radius: number): string {
+  const n = pts.length;
+  if (n < 3) return '';
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n];
+    const curr = pts[i];
+    const next = pts[(i + 1) % n];
+
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const len1 = Math.hypot(v1x, v1y) || 1;
+    const len2 = Math.hypot(v2x, v2y) || 1;
+    const r = Math.min(radius, len1 * 0.32, len2 * 0.32);
+
+    const p1x = curr.x + (v1x / len1) * r;
+    const p1y = curr.y + (v1y / len1) * r;
+    const p2x = curr.x + (v2x / len2) * r;
+    const p2y = curr.y + (v2y / len2) * r;
+
+    d += i === 0 ? `M ${p1x.toFixed(1)} ${p1y.toFixed(1)} ` : `L ${p1x.toFixed(1)} ${p1y.toFixed(1)} `;
+    d += `Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${p2x.toFixed(1)} ${p2y.toFixed(1)} `;
+  }
+  return `${d}Z`;
+}
+
+export function TerrainFigure({
+  intensity = 1,
+  play = true,
+  className = '',
+}: TerrainFigureProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pointerRef = useRef<{ active: boolean; x: number; y: number }>({
+    active: false,
+    x: TERRAIN_ORIGIN_X,
+    y: TERRAIN_ORIGIN_Y,
+  });
+  const idleTargetRef = useRef<{ gx: number; gy: number; switchAt: number }>({
+    gx: 5,
+    gy: 3,
+    switchAt: 1.8,
+  });
+  const heightsRef = useRef<number[]>(
+    Array.from({ length: TERRAIN_GRID * TERRAIN_GRID }, (_, idx) =>
+      restingDuneHeight(idx % TERRAIN_GRID, Math.floor(idx / TERRAIN_GRID))
+    )
+  );
+  const [, setTick] = useState<number>(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+
+    let rafId = 0;
+    let t = 0;
+    let last = performance.now();
+    let inView = true;
+
+    const el = svgRef.current;
+    const observer =
+      el && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+          (entries) => {
+            inView = entries[0]?.isIntersecting ?? true;
+          },
+          { threshold: 0.05 }
+        )
+        : null;
+    if (el && observer) observer.observe(el);
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (inView) {
+        t += dt;
+        const clampedIntensity = Math.max(0, Math.min(1.5, intensity));
+        const spreadSigma = 1800 + clampedIntensity * 3400;
+        const arr = heightsRef.current;
+
+        // When idle (no mouse over), pick one random bar, pop it + neighbors up, hold ~2s, then pick another
+        if (!pointerRef.current.active && play && t >= idleTargetRef.current.switchAt) {
+          let nextGx = Math.floor(Math.random() * TERRAIN_GRID);
+          let nextGy = Math.floor(Math.random() * TERRAIN_GRID);
+          if (nextGx === idleTargetRef.current.gx && nextGy === idleTargetRef.current.gy) {
+            nextGx = (nextGx + 3) % TERRAIN_GRID;
+            nextGy = (nextGy + 2) % TERRAIN_GRID;
+          }
+          idleTargetRef.current = {
+            gx: nextGx,
+            gy: nextGy,
+            switchAt: t + 1.9 + Math.random() * 0.7,
+          };
+        }
+
+        const idleCenter = isoProject(idleTargetRef.current.gx, idleTargetRef.current.gy, 0);
+
+        for (let gy = 0; gy < TERRAIN_GRID; gy++) {
+          for (let gx = 0; gx < TERRAIN_GRID; gx++) {
+            const idx = gy * TERRAIN_GRID + gx;
+            const base = restingDuneHeight(gx, gy);
+            const pt = isoProject(gx, gy, 0);
+
+            let target = base;
+            if (pointerRef.current.active) {
+              const dist = Math.hypot(pt.x - pointerRef.current.x, pt.y - pointerRef.current.y);
+              const ripple = Math.exp(-(dist * dist) / spreadSigma) * 44 * clampedIntensity;
+              target += ripple;
+            } else if (play) {
+              const dist = Math.hypot(pt.x - idleCenter.x, pt.y - idleCenter.y);
+              const popRipple = Math.exp(-(dist * dist) / spreadSigma) * 38 * clampedIntensity;
+              target += popRipple;
+            }
+
+            arr[idx] += (target - arr[idx]) * Math.min(1, dt * 6.5);
+          }
+        }
+        setTick((n) => (n + 1) % 10000);
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [intensity, play]);
+
+  const pad = 0.72;
+  const plinthTop = [
+    isoProject(-pad, -pad, 0),
+    isoProject(TERRAIN_GRID - 1 + pad, -pad, 0),
+    isoProject(TERRAIN_GRID - 1 + pad, TERRAIN_GRID - 1 + pad, 0),
+    isoProject(-pad, TERRAIN_GRID - 1 + pad, 0),
+  ];
+  const plinthDrop = 9;
+  const plinthLeft = [
+    plinthTop[3],
+    plinthTop[2],
+    { x: plinthTop[2].x, y: plinthTop[2].y + plinthDrop },
+    { x: plinthTop[3].x, y: plinthTop[3].y + plinthDrop },
+  ];
+  const plinthRight = [
+    plinthTop[2],
+    plinthTop[1],
+    { x: plinthTop[1].x, y: plinthTop[1].y + plinthDrop },
+    { x: plinthTop[2].x, y: plinthTop[2].y + plinthDrop },
+  ];
+
+  const handlePointerMove = (e: PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pointerRef.current = {
+      active: true,
+      x: ((e.clientX - rect.left) / rect.width) * 380,
+      y: ((e.clientY - rect.top) / rect.height) * 260,
+    };
+  };
+
+  // Back-to-front painter's order so tall foreground pillars cleanly occlude rear pillars
+  const cellHalf = PILLAR_HALF / TERRAIN_STEP;
+  const orderedCells: Array<{ gx: number; gy: number }> = [];
+  for (let diag = 0; diag <= (TERRAIN_GRID - 1) * 2; diag++) {
+    for (let gx = 0; gx < TERRAIN_GRID; gx++) {
+      const gy = diag - gx;
+      if (gy >= 0 && gy < TERRAIN_GRID) orderedCells.push({ gx, gy });
+    }
+  }
+
+  return (
+    <svg
+      ref={svgRef}
+      viewBox="0 0 380 260"
+      onPointerMove={handlePointerMove}
+      onPointerLeave={() => {
+        pointerRef.current.active = false;
+      }}
+      role="img"
+      aria-label="Interactive 81-pillar isometric terrain figure"
+      className={`h-auto w-full max-w-[460px] select-none ${className}`}
+    >
+      {/* Smooth-Cornered Plinth Base Slab */}
+      <path
+        d={roundedPolyPath(plinthLeft, 3.5)}
+        fill="var(--bg-card-subtle)"
+        stroke="var(--ink-primary)"
+        strokeOpacity="0.24"
+        strokeWidth="1"
+        strokeLinejoin="round"
+      />
+      <path
+        d={roundedPolyPath(plinthRight, 3.5)}
+        fill="var(--bg-hover)"
+        stroke="var(--ink-primary)"
+        strokeOpacity="0.24"
+        strokeWidth="1"
+        strokeLinejoin="round"
+      />
+      <path
+        d={roundedPolyPath(plinthTop, 6)}
+        fill="var(--bg-card-surface)"
+        stroke="var(--ink-primary)"
+        strokeOpacity="0.26"
+        strokeWidth="1"
+        strokeLinejoin="round"
+      />
+
+      {/* 81 Smooth-Cornered Isometric 3D Pillars */}
+      {orderedCells.map(({ gx, gy }) => {
+        const h = Math.max(3, heightsRef.current[gy * TERRAIN_GRID + gx] ?? 8);
+        const norm = Math.max(0, Math.min(1, (h - 8) / 42));
+        const strokeOp = 0.24 + norm * 0.62;
+
+        const bN = isoProject(gx - cellHalf, gy - cellHalf, 0);
+        const bE = isoProject(gx + cellHalf, gy - cellHalf, 0);
+        const bS = isoProject(gx + cellHalf, gy + cellHalf, 0);
+        const bW = isoProject(gx - cellHalf, gy + cellHalf, 0);
+
+        const tN = isoProject(gx - cellHalf, gy - cellHalf, h);
+        const tE = isoProject(gx + cellHalf, gy - cellHalf, h);
+        const tS = isoProject(gx + cellHalf, gy + cellHalf, h);
+        const tW = isoProject(gx - cellHalf, gy + cellHalf, h);
+
+        return (
+          <g key={`${gx}-${gy}`}>
+            <path
+              d={roundedPolyPath([tW, tS, bS, bW], 1.6)}
+              fill="var(--bg-card-subtle)"
+              stroke="var(--ink-primary)"
+              strokeOpacity={strokeOp}
+              strokeWidth="0.95"
+              strokeLinejoin="round"
+            />
+            <path
+              d={roundedPolyPath([tS, tE, bE, bS], 1.6)}
+              fill="var(--bg-hover)"
+              stroke="var(--ink-primary)"
+              strokeOpacity={strokeOp}
+              strokeWidth="0.95"
+              strokeLinejoin="round"
+            />
+            <path
+              d={roundedPolyPath([tN, tE, tS, tW], 2.2)}
+              fill="var(--bg-card-surface)"
+              stroke="var(--ink-primary)"
+              strokeOpacity={strokeOp}
+              strokeWidth="0.95"
+              strokeLinejoin="round"
+            />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 10. ChannelFlowCanvas — Exact homepage/ ChannelFlow.tsx Implementation     */
 /* -------------------------------------------------------------------------- */
 
 type ChannelKind = 'email' | 'chat' | 'sheet' | 'form';
@@ -1621,9 +1908,9 @@ export function ChannelFlowCanvas() {
     const observer =
       typeof IntersectionObserver !== 'undefined' && ref.current
         ? new IntersectionObserver(([entry]) => {
-            onScreen = entry.isIntersecting;
-            last = performance.now();
-          })
+          onScreen = entry.isIntersecting;
+          last = performance.now();
+        })
         : null;
     if (observer && ref.current) observer.observe(ref.current);
 
