@@ -1,13 +1,15 @@
 """Pure stochastic 2-stage SciPy MILP solver, naive benchmark, and portfolio orchestrator."""
 
+from collections import OrderedDict
 import math
-from typing import List, Optional
+import threading
+from typing import List, Optional, Tuple
 import numpy as np
 from scipy.optimize import LinearConstraint, linprog, milp
 
 from app.engine.comp_set import compute_dynamic_comp_set
 from app.engine.forecaster import SCENARIO_WEIGHTS, classify_travel_period, evaluate_sku_parameters
-from app.engine.persona_learning import SEASON_LABELS, get_learning_telemetry
+from app.engine.persona_learning import SEASON_LABELS, get_learning_telemetry, get_learning_version
 from app.engine.velocity_ml import score_portfolio_velocity
 from app.schemas import (
     ActionSignal,
@@ -297,12 +299,55 @@ def run_naive_greedy_baseline(
     return allocated_cash, total_profit, roi, spoilage_total, mirage_wasted, hoarding_risk_capital
 
 
+_OPT_CACHE_LOCK = threading.Lock()
+_OPT_CACHE: "OrderedDict[Tuple, OptimizationResponse]" = OrderedDict()
+_MAX_OPT_CACHE = 32
+
+
+def _build_opt_cache_key(
+    req: OptimizationRequest, skus: List[InventorySKU], dataset_name: str
+) -> Tuple:
+    sku_sig = tuple(
+        (
+            s.sku_id,
+            s.wholesale_cost,
+            s.current_market_price,
+            s.min_lot_size,
+            s.days_to_departure,
+            s.historical_bookings,
+            s.search_volume,
+            s.physical_capacity,
+            s.current_pacing_pct,
+            s.cancellation_rate,
+            s.wash_salvage_rate,
+            s.wash_cutoff_days,
+            s.persona_fit,
+            s.travel_window,
+            s.asset_type.value,
+        )
+        for s in skus
+    )
+    return (
+        dataset_name,
+        get_learning_version(),
+        req.model_dump_json(),
+        sku_sig,
+    )
+
+
 def optimize_inventory(
     req: OptimizationRequest,
     skus: List[InventorySKU],
     dataset_name: str = "Active Portfolio",
 ) -> OptimizationResponse:
     """Stateless portfolio optimization orchestrating forecasting, MILP, and benchmarking."""
+    cache_key = _build_opt_cache_key(req, skus, dataset_name)
+    with _OPT_CACHE_LOCK:
+        cached = _OPT_CACHE.get(cache_key)
+        if cached is not None:
+            _OPT_CACHE.move_to_end(cache_key)
+            return cached
+
     available_periods = sorted({classify_travel_period(s.travel_window) for s in skus})
 
     raw_skus = list(skus)
@@ -516,7 +561,7 @@ def optimize_inventory(
         status_str = "BELOW_MIN_UNIT_THRESHOLD"
 
     telemetry = get_learning_telemetry()
-    return OptimizationResponse(
+    response = OptimizationResponse(
         status=status_str,
         input_budget=req.budget,
         total_allocated=round(total_allocated, 2),
@@ -549,3 +594,9 @@ def optimize_inventory(
             else "Customer Feed Priors"
         ),
     )
+    with _OPT_CACHE_LOCK:
+        _OPT_CACHE[cache_key] = response
+        _OPT_CACHE.move_to_end(cache_key)
+        while len(_OPT_CACHE) > _MAX_OPT_CACHE:
+            _OPT_CACHE.popitem(last=False)
+    return response

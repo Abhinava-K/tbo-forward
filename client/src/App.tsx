@@ -1,9 +1,11 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import {
   fetchSupplierPayload,
   logoutUser,
   optimizeInventory,
+  peekCachedOptimization,
+  peekCachedSession,
   validateSession,
 } from './api/tboApi';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -32,6 +34,20 @@ import { exportPurchaseOrdersCsv } from './utils/csvExport';
 import { type AppRoute, navigateTo, resolveCurrentRoute, ROUTES } from './utils/router';
 
 const SESSION_TOKEN_KEY = 'tbo-session-token';
+const ACTIVE_STEP_KEY = 'tbo-active-step';
+
+function readInitialStep(): ActiveStep {
+  if (typeof window === 'undefined') return 'radar';
+  try {
+    const saved = window.sessionStorage.getItem(ACTIVE_STEP_KEY);
+    if (saved === 'data' || saved === 'radar' || saved === 'analytics' || saved === 'discovery') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'radar';
+}
 
 const DEFAULT_PARAMS: OptimizationRequest = {
   budget: 500000,
@@ -65,15 +81,24 @@ export function App() {
       return null;
     }
   });
-  const [activeStep, setActiveStep] = useState<ActiveStep>('radar');
+  const [activeStep, setActiveStep] = useState<ActiveStep>(() => readInitialStep());
   const [params, setParams] = useState<OptimizationRequest>(DEFAULT_PARAMS);
   const [lockedLots, setLockedLots] = useState<Record<string, number>>({});
   const [customMarkups, setCustomMarkups] = useState<Record<string, number>>({});
   const [pushedHotelSkus, setPushedHotelSkus] = useState<Record<string, string>>({});
   const [reloadNonce, setReloadNonce] = useState(0);
+  const handledReloadNonceRef = useRef(0);
 
-  const [optState, setOptState] = useState<AsyncState<OptimizationResponse>>({
-    status: 'loading',
+  const [optState, setOptState] = useState<AsyncState<OptimizationResponse>>(() => {
+    const cached = peekCachedOptimization({
+      ...DEFAULT_PARAMS,
+      locked_lots: {},
+      custom_markups: {},
+    });
+    if (cached.data) {
+      return { status: 'success', data: cached.data };
+    }
+    return { status: 'loading' };
   });
   const [selectedSkuId, setSelectedSkuId] = useState<string | null>(null);
   const [supplierModalState, setSupplierModalState] =
@@ -122,14 +147,33 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    try {
+      window.sessionStorage.setItem(ACTIVE_STEP_KEY, activeStep);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeStep]);
+
+  useEffect(() => {
     if (!sessionToken) {
       setCurrentUser(null);
       setAuthStatus('unauthenticated');
       return;
     }
+
+    const cachedAuth = peekCachedSession(sessionToken);
+    if (cachedAuth.data) {
+      setCurrentUser(cachedAuth.data.user);
+      setAuthStatus('authenticated');
+      if (cachedAuth.status === 'fresh') {
+        return;
+      }
+    } else {
+      setAuthStatus('checking');
+    }
+
     const controller = new AbortController();
-    setAuthStatus('checking');
-    validateSession(sessionToken, controller.signal)
+    validateSession(sessionToken, controller.signal, { forceRefresh: cachedAuth.status === 'stale' })
       .then((res) => {
         if (!controller.signal.aborted) {
           setCurrentUser(res.user);
@@ -144,10 +188,13 @@ export function App() {
           msg.includes('Failed to fetch') ||
           msg.startsWith('HTTP 5');
         if (isTransientBackendReload) {
+          if (cachedAuth.data) {
+            return;
+          }
           // Retry once after brief delay in case uvicorn is mid-reload
           window.setTimeout(() => {
             if (!controller.signal.aborted) {
-              validateSession(sessionToken, controller.signal)
+              validateSession(sessionToken, controller.signal, { forceRefresh: true })
                 .then((res) => {
                   if (!controller.signal.aborted) {
                     setCurrentUser(res.user);
@@ -209,6 +256,7 @@ export function App() {
     setSessionToken(null);
     setCurrentUser(null);
     setAuthStatus('unauthenticated');
+    setOptState({ status: 'loading' });
     navigateTo(ROUTES.home);
   }, [sessionToken]);
 
@@ -225,14 +273,38 @@ export function App() {
     if (route !== 'dashboard' || authStatus !== 'authenticated') {
       return;
     }
+
+    const forceRefresh = reloadNonce !== handledReloadNonceRef.current;
+    handledReloadNonceRef.current = reloadNonce;
+
+    const cached = !forceRefresh ? peekCachedOptimization(effectiveRequest) : { status: 'miss' as const };
+    if (cached.status === 'fresh' && cached.data) {
+      setOptState({ status: 'success', data: cached.data });
+      return;
+    }
+
     const controller = new AbortController();
+    if (cached.status === 'stale' && cached.data) {
+      setOptState({ status: 'success', data: cached.data });
+      optimizeInventory(effectiveRequest, controller.signal, { forceRefresh: true })
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setOptState({ status: 'success', data: res });
+          }
+        })
+        .catch(() => {
+          // Stale snapshot stays rendered if background refresh fails transiently
+        });
+      return () => controller.abort();
+    }
+
     const timerId = window.setTimeout(() => {
       setOptState((prev) => ({
         status: 'loading',
         previous: prev.status === 'success' ? prev.data : prev.previous,
       }));
 
-      optimizeInventory(effectiveRequest, controller.signal)
+      optimizeInventory(effectiveRequest, controller.signal, { forceRefresh })
         .then((res) => {
           if (!controller.signal.aborted) {
             setOptState({ status: 'success', data: res });

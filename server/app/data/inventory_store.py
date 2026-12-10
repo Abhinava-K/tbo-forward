@@ -373,6 +373,9 @@ def append_inventory_sku(sku: InventorySKU) -> tuple[InventorySKU, int]:
     global _ACTIVE_INVENTORY
     seed_ids = {s.sku_id for s in get_seed_inventory()}
     with _INVENTORY_LOCK:
+        is_update = any(item.sku_id == sku.sku_id for item in _ACTIVE_INVENTORY)
+        if not is_update and len(_ACTIVE_INVENTORY) >= MAX_CSV_SKUS:
+            raise ValueError(f"Active inventory reached maximum limit of {MAX_CSV_SKUS} SKUs.")
         updated = [item for item in _ACTIVE_INVENTORY if item.sku_id != sku.sku_id]
         updated.insert(0, sku)
         _ACTIVE_INVENTORY = updated

@@ -31,7 +31,7 @@ export type FeedbackVerdict =
   | 'OVERPRICED_MIRAGE';
 
 export type AsyncState<T> =
-  | { status: 'idle' }
+  | { status: 'idle'; previous?: T }
   | { status: 'loading'; previous?: T }
   | { status: 'error'; message: string; previous?: T }
   | { status: 'success'; data: T };

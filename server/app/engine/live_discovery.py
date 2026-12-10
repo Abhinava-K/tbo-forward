@@ -1,15 +1,19 @@
 """Real-time web hotel discovery, quality-gated scoring & metadata extraction engine."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
+import gzip
 import hashlib
+import http.client
 import json
 import math
 import os
+from pathlib import Path
+import queue
 import re
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, TypeVar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,6 +36,8 @@ from app.schemas import (
     PushHotelToDashboardRequest,
     SeasonRegime,
 )
+
+T = TypeVar("T")
 
 _LODGING_NAME_RE = re.compile(
     r"\b(hotel|hotels|resort|resorts|hostel|motel|inn|guesthouse|guest house|homestay|lodge|suites|oyo|treebo|fabhotel|zostel)\b",
@@ -68,24 +74,152 @@ _OVERPASS_ENDPOINTS = [
     "https://overpass.kumi.systems/api/interpreter",
 ]
 
-# Thread-safe TTL caches
+# Thread-safe TTL + disk-backed SWR caches + singleflight request coalescing
 _CACHE_LOCK = threading.Lock()
-_GEOCODE_CACHE: Dict[str, Tuple[float, Tuple[float, float, str, str]]] = {}
+_GEOCODE_CACHE: Dict[str, Tuple[float, Tuple[float, float, str, str, float]]] = {}
 _WEATHER_CACHE: Dict[str, Tuple[float, Tuple[str, Optional[float], Optional[int]]]] = {}
 _DISCOVERY_CACHE: Dict[str, Tuple[float, LiveDiscoveryResponse]] = {}
 
 _GEOCODE_TTL_SEC = 86400.0
 _WEATHER_TTL_SEC = 1800.0
 _DISCOVERY_TTL_SEC = 900.0
+_DISCOVERY_STALE_TTL_SEC = 21600.0
 _MAX_SMALL_CACHE = 256
 _MAX_DISCOVERY_CACHE = 64
+_MAX_DISK_DISCOVERY_CACHE = 32
+_MAX_DISK_GEOCODE_CACHE = 128
+_MAX_HTTP_BYTES = 4_000_000
+
+_DISK_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / ".discovery_cache.json"
+_DISK_WRITE_LOCK = threading.Lock()
+_DISK_LOADED = False
+
+
+class _InflightSlot:
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: object = None
+        self.exc: Optional[BaseException] = None
+
+
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT_SLOTS: Dict[Tuple[str, str], _InflightSlot] = {}
+_BG_REFRESH_KEYS: set[str] = set()
+
+
+def _singleflight_run(group: str, key: str, fn: Callable[[], T]) -> T:
+    """Coalesces concurrent identical calls so upstream APIs receive 1 request instead of N."""
+    slot_key = (group, key)
+    is_leader = False
+    with _INFLIGHT_LOCK:
+        slot = _INFLIGHT_SLOTS.get(slot_key)
+        if slot is None:
+            slot = _InflightSlot()
+            _INFLIGHT_SLOTS[slot_key] = slot
+            is_leader = True
+
+    if not is_leader:
+        slot.event.wait(timeout=20.0)
+        if slot.exc is not None:
+            raise slot.exc
+        return slot.result  # type: ignore[return-value]
+
+    try:
+        res = fn()
+        slot.result = res
+        return res
+    except BaseException as exc:
+        slot.exc = exc
+        raise
+    finally:
+        slot.event.set()
+        with _INFLIGHT_LOCK:
+            if _INFLIGHT_SLOTS.get(slot_key) is slot:
+                _INFLIGHT_SLOTS.pop(slot_key, None)
 
 
 def _cache_put(cache: dict, key: str, value: object, max_size: int) -> None:
-    cache[key] = (time.monotonic(), value)
+    cache[key] = (time.time(), value)
     if len(cache) > max_size:
         oldest_key = min(cache.keys(), key=lambda k: cache[k][0])
         cache.pop(oldest_key, None)
+
+
+def _ensure_disk_cache_loaded() -> None:
+    global _DISK_LOADED
+    with _CACHE_LOCK:
+        if _DISK_LOADED:
+            return
+        _DISK_LOADED = True
+        if not _DISK_CACHE_PATH.exists():
+            return
+        try:
+            raw = json.loads(_DISK_CACHE_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return
+
+        now = time.time()
+        for k, entry in (raw.get("geocode") or {}).items():
+            try:
+                ts = float(entry["ts"])
+                if (now - ts) < _GEOCODE_TTL_SEC:
+                    val = entry["val"]
+                    _GEOCODE_CACHE[str(k)] = (
+                        ts,
+                        (float(val[0]), float(val[1]), str(val[2]), str(val[3]), float(val[4])),
+                    )
+            except Exception:
+                continue
+
+        for k, entry in (raw.get("discovery") or {}).items():
+            try:
+                ts = float(entry["ts"])
+                if (now - ts) < _DISCOVERY_STALE_TTL_SEC:
+                    resp = LiveDiscoveryResponse.model_validate(entry["val"])
+                    _DISCOVERY_CACHE[str(k)] = (ts, resp)
+            except Exception:
+                continue
+
+
+def _persist_disk_cache_async() -> None:
+    def _write() -> None:
+        with _DISK_WRITE_LOCK:
+            with _CACHE_LOCK:
+                now = time.time()
+                geo_items = [
+                    (k, ts, val)
+                    for k, (ts, val) in _GEOCODE_CACHE.items()
+                    if (now - ts) < _GEOCODE_TTL_SEC
+                ]
+                geo_items.sort(key=lambda item: item[1], reverse=True)
+                geo_payload = {
+                    k: {"ts": ts, "val": list(val)}
+                    for k, ts, val in geo_items[:_MAX_DISK_GEOCODE_CACHE]
+                }
+
+                disc_items = [
+                    (k, ts, resp)
+                    for k, (ts, resp) in _DISCOVERY_CACHE.items()
+                    if (now - ts) < _DISCOVERY_STALE_TTL_SEC
+                ]
+                disc_items.sort(key=lambda item: item[1], reverse=True)
+                disc_payload = {
+                    k: {"ts": ts, "val": resp.model_dump(mode="json")}
+                    for k, ts, resp in disc_items[:_MAX_DISK_DISCOVERY_CACHE]
+                }
+
+            try:
+                _DISK_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = _DISK_CACHE_PATH.with_suffix(".tmp")
+                tmp_path.write_text(
+                    json.dumps({"geocode": geo_payload, "discovery": disc_payload}),
+                    encoding="utf-8",
+                )
+                tmp_path.replace(_DISK_CACHE_PATH)
+            except Exception:
+                pass
+
+    threading.Thread(target=_write, daemon=True).start()
 
 _WMO_WEATHER_CODES: Dict[int, str] = {
     0: "Clear Sky",
@@ -168,35 +302,121 @@ _SEASON_AMENITY_PREFS: Dict[SeasonRegime, set[str]] = {
 }
 
 
+_POOL_LOCK = threading.Lock()
+_HOST_POOLS: Dict[Tuple[str, str], "queue.LifoQueue[http.client.HTTPConnection]"] = {}
+
+
+def _get_host_pool(scheme: str, netloc: str) -> "queue.LifoQueue[http.client.HTTPConnection]":
+    key = (scheme, netloc)
+    with _POOL_LOCK:
+        pool = _HOST_POOLS.get(key)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=6)
+            _HOST_POOLS[key] = pool
+        return pool
+
+
+def _pooled_http_json(
+    method: str,
+    url: str,
+    body_bytes: Optional[bytes] = None,
+    extra_headers: Optional[Dict[str, str]] = None,
+    timeout: float = 10.0,
+) -> object:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise ValueError(f"Unsupported URL: {url}")
+
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+        "Connection": "keep-alive",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    pool = _get_host_pool(parsed.scheme, parsed.netloc)
+
+    for attempt in range(2):
+        conn: Optional[http.client.HTTPConnection] = None
+        reused = False
+        try:
+            try:
+                conn = pool.get_nowait()
+                conn.timeout = timeout
+                if conn.sock is not None:
+                    conn.sock.settimeout(timeout)
+                reused = True
+            except queue.Empty:
+                if parsed.scheme == "https":
+                    conn = http.client.HTTPSConnection(parsed.netloc, timeout=timeout)
+                else:
+                    conn = http.client.HTTPConnection(parsed.netloc, timeout=timeout)
+
+            conn.request(method, path, body=body_bytes, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read(_MAX_HTTP_BYTES + 1)
+            if len(raw) > _MAX_HTTP_BYTES:
+                conn.close()
+                raise RuntimeError("Upstream response exceeded 4 MB safety limit.")
+
+            status = resp.status
+            will_close = resp.will_close or "close" in (resp.getheader("Connection") or "").lower()
+            encoding = (resp.getheader("Content-Encoding") or "").lower()
+
+            if will_close:
+                conn.close()
+            else:
+                try:
+                    pool.put_nowait(conn)
+                except queue.Full:
+                    conn.close()
+            conn = None
+
+            if status >= 400:
+                raise RuntimeError(f"HTTP {status} from {parsed.netloc}")
+
+            if "gzip" in encoding:
+                raw = gzip.decompress(raw)
+            return json.loads(raw.decode("utf-8"))
+        except (http.client.HTTPException, ConnectionResetError, BrokenPipeError, EOFError, OSError):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            if reused and attempt == 0:
+                continue
+            raise
+        except Exception:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            raise
+
+    raise RuntimeError(f"Request failed for {parsed.netloc}")
+
+
 def _http_get_json(url: str, timeout: float = 10.0) -> object:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": _USER_AGENT,
-            "Accept": "application/json",
-        },
-        method="GET",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8")
-        return json.loads(raw)
+    return _pooled_http_json("GET", url, timeout=timeout)
 
 
 def _http_post_form_json(url: str, data: Dict[str, str], timeout: float = 16.0) -> object:
     encoded = urllib.parse.urlencode(data).encode("utf-8")
-    req = urllib.request.Request(
+    return _pooled_http_json(
+        "POST",
         url,
-        data=encoded,
-        headers={
-            "User-Agent": _USER_AGENT,
-            "Accept": "application/json",
-            "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
-        },
-        method="POST",
+        body_bytes=encoded,
+        extra_headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"},
+        timeout=timeout,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8")
-        return json.loads(raw)
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -235,108 +455,122 @@ def _geocode_locality(locality: str) -> Tuple[float, float, str, str, float]:
     if not clean:
         raise ValueError("Locality cannot be empty.")
 
+    _ensure_disk_cache_loaded()
     cache_key = clean.lower()
-    now = time.monotonic()
+    now = time.time()
     with _CACHE_LOCK:
         cached = _GEOCODE_CACHE.get(cache_key)
         if cached and (now - cached[0]) < _GEOCODE_TTL_SEC:
             return cached[1]
 
-    result: Optional[Tuple[float, float, str, str, float]] = None
+    def _resolve() -> Tuple[float, float, str, str, float]:
+        now_inner = time.time()
+        with _CACHE_LOCK:
+            cached_inner = _GEOCODE_CACHE.get(cache_key)
+            if cached_inner and (now_inner - cached_inner[0]) < _GEOCODE_TTL_SEC:
+                return cached_inner[1]
 
-    try:
-        photon_url = f"https://photon.komoot.io/api/?q={urllib.parse.quote(clean)}&limit=1"
-        payload = _http_get_json(photon_url, timeout=8.0)
-        if isinstance(payload, dict):
-            features = payload.get("features") or []
-            if features:
-                feat = features[0]
-                coords = feat.get("geometry", {}).get("coordinates", [])
-                props = feat.get("properties", {})
-                if len(coords) >= 2:
-                    lon, lat = float(coords[0]), float(coords[1])
-                    parts = [
-                        props.get("name"),
-                        props.get("state"),
-                        props.get("country"),
-                    ]
-                    display = ", ".join(str(p) for p in parts if p) or clean
-                    ext = props.get("extent")
+        result: Optional[Tuple[float, float, str, str, float]] = None
+
+        try:
+            photon_url = f"https://photon.komoot.io/api/?q={urllib.parse.quote(clean)}&limit=1"
+            payload = _http_get_json(photon_url, timeout=5.5)
+            if isinstance(payload, dict):
+                features = payload.get("features") or []
+                if features:
+                    feat = features[0]
+                    coords = feat.get("geometry", {}).get("coordinates", [])
+                    props = feat.get("properties", {})
+                    if len(coords) >= 2:
+                        lon, lat = float(coords[0]), float(coords[1])
+                        parts = [
+                            props.get("name"),
+                            props.get("state"),
+                            props.get("country"),
+                        ]
+                        display = ", ".join(str(p) for p in parts if p) or clean
+                        ext = props.get("extent")
+                        city_radius = 24.0
+                        if isinstance(ext, list) and len(ext) == 4:
+                            try:
+                                city_radius = _bbox_radius_km(float(ext[3]), float(ext[0]), float(ext[1]), float(ext[2]))
+                            except Exception:
+                                city_radius = 24.0
+                        result = (lat, lon, display, "Photon Geocoder (OSM)", city_radius)
+        except Exception:
+            pass
+
+        if result is None:
+            try:
+                nom_url = (
+                    "https://nominatim.openstreetmap.org/search?"
+                    f"q={urllib.parse.quote(clean)}&format=json&limit=1"
+                )
+                payload = _http_get_json(nom_url, timeout=6.5)
+                if isinstance(payload, list) and payload:
+                    first = payload[0]
+                    bbox = first.get("boundingbox")
                     city_radius = 24.0
-                    if isinstance(ext, list) and len(ext) == 4:
+                    if isinstance(bbox, list) and len(bbox) == 4:
                         try:
-                            city_radius = _bbox_radius_km(float(ext[3]), float(ext[0]), float(ext[1]), float(ext[2]))
+                            city_radius = _bbox_radius_km(float(bbox[0]), float(bbox[2]), float(bbox[1]), float(bbox[3]))
                         except Exception:
                             city_radius = 24.0
-                    result = (lat, lon, display, "Photon Geocoder (OSM)", city_radius)
-    except Exception:
-        pass
+                    result = (
+                        float(first["lat"]),
+                        float(first["lon"]),
+                        str(first.get("display_name") or clean),
+                        "Nominatim (OSM)",
+                        city_radius,
+                    )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Unable to geocode locality '{clean}' from live web services: {exc}"
+                ) from exc
 
-    if result is None:
-        try:
-            nom_url = (
-                "https://nominatim.openstreetmap.org/search?"
-                f"q={urllib.parse.quote(clean)}&format=json&limit=1"
-            )
-            payload = _http_get_json(nom_url, timeout=10.0)
-            if isinstance(payload, list) and payload:
-                first = payload[0]
-                bbox = first.get("boundingbox")
-                city_radius = 24.0
-                if isinstance(bbox, list) and len(bbox) == 4:
-                    try:
-                        city_radius = _bbox_radius_km(float(bbox[0]), float(bbox[2]), float(bbox[1]), float(bbox[3]))
-                    except Exception:
-                        city_radius = 24.0
-                result = (
-                    float(first["lat"]),
-                    float(first["lon"]),
-                    str(first.get("display_name") or clean),
-                    "Nominatim (OSM)",
-                    city_radius,
-                )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Unable to geocode locality '{clean}' from live web services: {exc}"
-            ) from exc
+        if result is None:
+            raise ValueError(f"Locality '{clean}' could not be resolved to coordinates.")
 
-    if result is None:
-        raise ValueError(f"Locality '{clean}' could not be resolved to coordinates.")
+        with _CACHE_LOCK:
+            _cache_put(_GEOCODE_CACHE, cache_key, result, _MAX_SMALL_CACHE)
+        _persist_disk_cache_async()
+        return result
 
-    with _CACHE_LOCK:
-        _cache_put(_GEOCODE_CACHE, cache_key, result, _MAX_SMALL_CACHE)
-    return result
+    return _singleflight_run("geocode", cache_key, _resolve)
 
 
 def _fetch_live_weather(lat: float, lon: float) -> Tuple[str, Optional[float], Optional[int]]:
     key = f"{lat:.2f},{lon:.2f}"
-    now = time.monotonic()
+    now = time.time()
     with _CACHE_LOCK:
         cached = _WEATHER_CACHE.get(key)
         if cached and (now - cached[0]) < _WEATHER_TTL_SEC:
             return cached[1]
 
-    result: Tuple[str, Optional[float], Optional[int]] = ("Live weather unavailable", None, None)
-    try:
-        url = (
-            "https://api.open-meteo.com/v1/forecast?"
-            f"latitude={lat:.4f}&longitude={lon:.4f}&current=temperature_2m,weather_code"
-        )
-        data = _http_get_json(url, timeout=6.0)
-        if isinstance(data, dict):
-            current = data.get("current") or {}
-            temp = current.get("temperature_2m")
-            code = current.get("weather_code")
-            if temp is not None:
-                code_int = int(code) if code is not None else -1
-                desc = _WMO_WEATHER_CODES.get(code_int, "Live Conditions")
-                result = (f"{float(temp):.1f}°C · {desc}", float(temp), code_int)
-    except Exception:
-        pass
+    def _load() -> Tuple[str, Optional[float], Optional[int]]:
+        result: Tuple[str, Optional[float], Optional[int]] = ("Live weather unavailable", None, None)
+        try:
+            url = (
+                "https://api.open-meteo.com/v1/forecast?"
+                f"latitude={lat:.4f}&longitude={lon:.4f}&current=temperature_2m,weather_code"
+            )
+            data = _http_get_json(url, timeout=4.5)
+            if isinstance(data, dict):
+                current = data.get("current") or {}
+                temp = current.get("temperature_2m")
+                code = current.get("weather_code")
+                if temp is not None:
+                    code_int = int(code) if code is not None else -1
+                    desc = _WMO_WEATHER_CODES.get(code_int, "Live Conditions")
+                    result = (f"{float(temp):.1f}°C · {desc}", float(temp), code_int)
+        except Exception:
+            pass
 
-    with _CACHE_LOCK:
-        _cache_put(_WEATHER_CACHE, key, result, _MAX_SMALL_CACHE)
-    return result
+        with _CACHE_LOCK:
+            _cache_put(_WEATHER_CACHE, key, result, _MAX_SMALL_CACHE)
+        return result
+
+    return _singleflight_run("weather", key, _load)
 
 
 def _build_weather_advisory(temp_c: Optional[float], weather_code: Optional[int], season: SeasonRegime) -> Optional[str]:
@@ -585,15 +819,27 @@ def _fetch_overpass_elements(lat: float, lon: float, radius_km: float, season: S
     poi_radius_m = int(max(radius_km + 4.0, 15.0) * 1000)
     query = _build_overpass_query(lat, lon, radius_m, poi_radius_m, season)
 
-    last_err: Optional[Exception] = None
-    for endpoint in _OVERPASS_ENDPOINTS:
-        try:
-            res = _http_post_form_json(endpoint, {"data": query}, timeout=9.0)
-            if isinstance(res, dict) and isinstance(res.get("elements"), list):
-                return res["elements"], f"OpenStreetMap Overpass ({endpoint.split('//')[1].split('/')[0]})"
-        except Exception as exc:
-            last_err = exc
-    raise RuntimeError(f"Overpass endpoints unreachable: {last_err}")
+    def _query_mirror(endpoint: str) -> Tuple[List[dict], str]:
+        res = _http_post_form_json(endpoint, {"data": query}, timeout=4.5)
+        if isinstance(res, dict) and isinstance(res.get("elements"), list):
+            host = endpoint.split("//")[1].split("/")[0]
+            return res["elements"], f"OpenStreetMap Overpass ({host})"
+        raise RuntimeError(f"Empty Overpass payload from {endpoint}")
+
+    pool = ThreadPoolExecutor(max_workers=len(_OVERPASS_ENDPOINTS))
+    try:
+        pending = {pool.submit(_query_mirror, ep) for ep in _OVERPASS_ENDPOINTS}
+        last_err: Optional[Exception] = None
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in done:
+                try:
+                    return fut.result()
+                except Exception as exc:
+                    last_err = exc
+        raise RuntimeError(f"Overpass endpoints unreachable: {last_err}")
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _fetch_wikipedia_notable_places(lat: float, lon: float, locality: str = "") -> List[Tuple[str, str, float, float]]:
@@ -670,17 +916,14 @@ def _fetch_nominatim_hotels_fallback(locality: str, lat: float, lon: float) -> T
     return elements, "Nominatim Live Search (OSM)"
 
 
-def _fetch_photon_fallback(locality: str, lat: float, lon: float, season: SeasonRegime) -> Tuple[List[dict], str]:
-    """Secondary live web fallback using Photon OSM search (with Nominatim backup) if Overpass fails."""
+def _fetch_photon_hotels(locality: str, lat: float, lon: float) -> List[dict]:
+    """Fetches candidate lodging elements from Photon OSM search."""
     elements: List[dict] = []
-    source_label = "Photon Live Search (OSM)"
-    hotel_hits = 0
-
     try:
         hotel_q = urllib.parse.quote(f"hotel {locality}")
         hotel_res = _http_get_json(
             f"https://photon.komoot.io/api/?q={hotel_q}&lat={lat:.4f}&lon={lon:.4f}&limit=45",
-            timeout=10.0,
+            timeout=5.5,
         )
         if isinstance(hotel_res, dict):
             for idx, feat in enumerate(hotel_res.get("features") or []):
@@ -700,7 +943,6 @@ def _fetch_photon_fallback(locality: str, lat: float, lon: float, season: Season
                 if osm_key == "tourism" and osm_val not in _LODGING_OSM_VALUES:
                     continue
                 tourism_tag = osm_val if osm_val in _LODGING_OSM_VALUES else "hotel"
-                hotel_hits += 1
                 raw_osm_type = str(props.get("osm_type") or "").upper()
                 mapped_osm_type = {"N": "node", "W": "way", "R": "relation"}.get(raw_osm_type, "node")
                 elements.append({
@@ -717,26 +959,18 @@ def _fetch_photon_fallback(locality: str, lat: float, lon: float, season: Season
                 })
     except Exception:
         pass
+    return elements
 
-    if hotel_hits == 0:
-        try:
-            nom_elems, nom_src = _fetch_nominatim_hotels_fallback(locality, lat, lon)
-            if nom_elems:
-                elements.extend(nom_elems)
-                source_label = nom_src
-                hotel_hits = len(nom_elems)
-        except Exception:
-            pass
 
-    if hotel_hits == 0:
-        raise RuntimeError(f"Live map providers timed out or returned no hotels for '{locality}'. Please retry.")
-
+def _fetch_photon_pois(locality: str, lat: float, lon: float, season: SeasonRegime) -> List[dict]:
+    """Fetches notable local attractions/landmarks from Photon OSM search."""
+    elements: List[dict] = []
     try:
         poi_term = "temple park viewpoint" if season in (SeasonRegime.FESTIVE_FAMILY, SeasonRegime.LOVE_SEASON_FEB) else "park temple station museum"
         poi_q = urllib.parse.quote(f"{poi_term} {locality}")
         poi_res = _http_get_json(
             f"https://photon.komoot.io/api/?q={poi_q}&lat={lat:.4f}&lon={lon:.4f}&limit=35",
-            timeout=8.0,
+            timeout=5.0,
         )
         loc_norm = _normalize_name(locality)
         if isinstance(poi_res, dict):
@@ -762,8 +996,31 @@ def _fetch_photon_fallback(locality: str, lat: float, lon: float, season: Season
                 })
     except Exception:
         pass
+    return elements
 
-    return elements, source_label
+
+def _fetch_photon_fallback(locality: str, lat: float, lon: float, season: SeasonRegime) -> Tuple[List[dict], str]:
+    """Secondary live web fallback running Photon hotel & POI lookups concurrently."""
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        hotels_fut = pool.submit(_fetch_photon_hotels, locality, lat, lon)
+        pois_fut = pool.submit(_fetch_photon_pois, locality, lat, lon, season)
+        elements = hotels_fut.result()
+        source_label = "Photon Live Search (OSM)"
+        if not elements:
+            try:
+                nom_elems, nom_src = _fetch_nominatim_hotels_fallback(locality, lat, lon)
+                if nom_elems:
+                    elements = nom_elems
+                    source_label = nom_src
+            except Exception:
+                pass
+        if not elements:
+            raise RuntimeError(f"Live map providers timed out or returned no hotels for '{locality}'. Please retry.")
+        elements.extend(pois_fut.result())
+        return elements, source_label
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _deduplicate_hotels(raw_hotels: List[dict]) -> List[dict]:
@@ -1094,68 +1351,132 @@ def _estimate_property_demand(
     }
 
 
-def discover_live_hotels(
+def _trigger_background_refresh(
     locality: str,
-    radius_km: Optional[float] = None,
-    season_override: SeasonRegime = SeasonRegime.AUTO,
-    travel_window: Optional[str] = None,
-    days_to_departure: Optional[int] = None,
+    radius_km: Optional[float],
+    season_override: SeasonRegime,
+    travel_window: Optional[str],
+    days_to_departure: Optional[int],
+    cache_key: str,
+) -> None:
+    with _INFLIGHT_LOCK:
+        if cache_key in _BG_REFRESH_KEYS:
+            return
+        _BG_REFRESH_KEYS.add(cache_key)
+
+    def _run() -> None:
+        try:
+            _execute_live_discovery(
+                locality=locality,
+                radius_km=radius_km,
+                season_override=season_override,
+                travel_window=travel_window,
+                days_to_departure=days_to_departure,
+                cache_key=cache_key,
+            )
+        except Exception:
+            pass
+        finally:
+            with _INFLIGHT_LOCK:
+                _BG_REFRESH_KEYS.discard(cache_key)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _execute_live_discovery(
+    locality: str,
+    radius_km: Optional[float],
+    season_override: SeasonRegime,
+    travel_window: Optional[str],
+    days_to_departure: Optional[int],
+    cache_key: str,
 ) -> LiveDiscoveryResponse:
-    """
-    Fetches real live hotels & nearby POIs concurrently across the target city, applies a multi-factor
-    quality gate (stars, amenities, verifiability), extracts dynamic feature highlights, and
-    ranks by seasonal persona affinity + quality.
-    """
     lat, lon, display_name, geocode_source, city_radius_km = _geocode_locality(locality)
     effective_radius = float(radius_km) if radius_km is not None else city_radius_km
     season = _resolve_active_season(season_override)
     resolved_window, resolved_dtd = _derive_travel_window(travel_window, days_to_departure)
 
-    cache_key = f"{lat:.2f}:{lon:.2f}:{effective_radius:.1f}:{season.value}:{resolved_window}:{resolved_dtd}"
-    now = time.monotonic()
-    with _CACHE_LOCK:
-        cached_resp = _DISCOVERY_CACHE.get(cache_key)
-        if cached_resp and (now - cached_resp[0]) < _DISCOVERY_TTL_SEC:
-            return _refresh_tbo_desk_status(cached_resp[1])
-
-    # Run independent live web calls in parallel
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
         weather_fut = pool.submit(_fetch_live_weather, lat, lon)
         wiki_fut = pool.submit(_fetch_wikipedia_notable_places, lat, lon, locality)
         rates_fut = pool.submit(_fetch_live_hotel_rates_if_configured, locality, resolved_window)
+        overpass_fut = pool.submit(_fetch_overpass_elements, lat, lon, effective_radius, season)
+        photon_h_fut = pool.submit(_fetch_photon_hotels, locality, lat, lon)
+        photon_p_fut = pool.submit(_fetch_photon_pois, locality, lat, lon, season)
 
-        def _fetch_osm_or_photon() -> Tuple[List[dict], str]:
-            overpass_elems: List[dict] = []
-            overpass_src = ""
+        overpass_elems: List[dict] = []
+        overpass_src = ""
+        photon_hotels: List[dict] = []
+
+        # Race Overpass mirrors against Photon hotel search; hedge slow Overpass when Photon already delivered hotels
+        wait([overpass_fut, photon_h_fut], timeout=5.5, return_when=FIRST_COMPLETED)
+
+        if photon_h_fut.done():
             try:
-                elems, src = _fetch_overpass_elements(lat, lon, effective_radius, season)
-                overpass_elems = elems
-                overpass_src = src
-                hotel_count = sum(
-                    1
-                    for e in elems
-                    if str((e.get("tags") or {}).get("tourism") or "") in _LODGING_OSM_VALUES
-                )
-                if hotel_count >= 12:
-                    return elems, src
+                photon_hotels = photon_h_fut.result()
+            except Exception:
+                photon_hotels = []
+
+        if overpass_fut.done():
+            try:
+                overpass_elems, overpass_src = overpass_fut.result()
             except Exception:
                 pass
+        else:
+            hedge_wait = 1.4 if len(photon_hotels) >= 8 else 4.5
+            wait([overpass_fut], timeout=hedge_wait)
+            if overpass_fut.done():
+                try:
+                    overpass_elems, overpass_src = overpass_fut.result()
+                except Exception:
+                    pass
+
+        if not photon_h_fut.done():
+            grace = 0.35 if len(overpass_elems) >= 12 else 3.5
+            wait([photon_h_fut], timeout=grace)
+        if photon_h_fut.done() and not photon_hotels:
             try:
-                ph_elems, ph_src = _fetch_photon_fallback(locality, lat, lon, season)
-                if overpass_elems:
-                    return overpass_elems + ph_elems, f"{overpass_src} + {ph_src}"
-                return ph_elems, ph_src
+                photon_hotels = photon_h_fut.result()
             except Exception:
-                if overpass_elems:
-                    return overpass_elems, overpass_src
-                raise
+                photon_hotels = []
 
-        osm_fut = pool.submit(_fetch_osm_or_photon)
+        elements: List[dict] = []
+        source_parts: List[str] = []
+        if overpass_elems:
+            elements.extend(overpass_elems)
+            source_parts.append(overpass_src)
+        if photon_hotels:
+            elements.extend(photon_hotels)
+            source_parts.append("Photon Live Search (OSM)")
 
-        weather_summary, temp_c, weather_code = weather_fut.result()
-        wiki_places = wiki_fut.result()
-        live_rates_map = rates_fut.result()
-        elements, primary_source = osm_fut.result()
+        has_lodging = any(
+            str((e.get("tags") or {}).get("tourism") or "") in _LODGING_OSM_VALUES
+            for e in elements
+        )
+        if not has_lodging:
+            nom_elems, nom_src = _fetch_nominatim_hotels_fallback(locality, lat, lon)
+            if not nom_elems:
+                raise RuntimeError(f"Live map providers timed out or returned no hotels for '{locality}'. Please retry.")
+            elements.extend(nom_elems)
+            source_parts.append(nom_src)
+
+        primary_source = " + ".join(source_parts) if source_parts else "Live Web Search"
+
+        # Wait briefly for concurrent weather/wiki/POI enrichments without letting a hanging host stall results
+        wait([weather_fut, wiki_fut, photon_p_fut, rates_fut], timeout=2.5)
+        weather_summary, temp_c, weather_code = (
+            weather_fut.result() if weather_fut.done() else ("Live weather unavailable", None, None)
+        )
+        wiki_places = wiki_fut.result() if wiki_fut.done() else []
+        live_rates_map = rates_fut.result() if rates_fut.done() else {}
+        if photon_p_fut.done():
+            try:
+                elements.extend(photon_p_fut.result())
+            except Exception:
+                pass
+    finally:
+        pool.shutdown(wait=False)
 
     sources_used = [geocode_source, primary_source]
     if weather_summary != "Live weather unavailable":
@@ -1199,6 +1520,22 @@ def discover_live_hotels(
     hotels_deduped = _deduplicate_hotels(hotels_raw)
     known_hotel_norms = {_normalize_name(item["name"]) for item in hotels_deduped if _normalize_name(item["name"])}
 
+    # Pre-normalize & deduplicate POIs once outside the hotel loop instead of repeating O(H*P) regex work
+    clean_pois: List[Tuple[str, str, str, float, float]] = []
+    seen_global_pois: set[str] = set()
+    for p_name, p_cat, p_lat, p_lon in pois_raw:
+        p_norm = _normalize_name(p_name)
+        if not p_norm or p_norm in seen_global_pois:
+            continue
+        if _is_lodging_poi(p_name) or p_norm in known_hotel_norms:
+            continue
+        seen_global_pois.add(p_norm)
+        clean_pois.append((p_name, p_norm, p_cat, p_lat, p_lon))
+
+    max_poi_dist = max(effective_radius + 6.0, 18.0)
+    lat_deg_tol = max_poi_dist / 110.574
+    lon_deg_tol = max_poi_dist / (111.320 * max(0.2, math.cos(math.radians(lat))))
+
     telemetry = get_learning_telemetry()
     base_priors = SEASON_PERSONA_PRIORS.get(season, {})
     learned_priorities: Dict[str, float] = {}
@@ -1219,25 +1556,27 @@ def discover_live_hotels(
             unmet_amenities.add(am)
 
     season_amenity_prefs = _SEASON_AMENITY_PREFS.get(season, set())
+    opt_req = OptimizationRequest(season_override=season)
+    clean_loc_str = locality.strip()
+    prop_type_map = {
+        "hotel": "Hotel",
+        "resort": "Resort",
+        "guest_house": "Boutique Stay",
+        "hostel": "Hostel",
+        "motel": "Hotel",
+        "apartment": "Boutique Stay",
+        "chalet": "Chalet",
+        "alpine_hut": "Alpine Lodge",
+    }
 
-    qualified_candidates: List[Tuple[float, LiveHotelCandidate]] = []
-    fallback_candidates: List[Tuple[float, LiveHotelCandidate]] = []
+    scored_rows: List[Tuple[bool, float, dict]] = []
     filtered_low_quality_count = 0
     primary_poi_counts: Dict[str, int] = {}
 
+    # Phase 1: Lightweight scoring & top-80 selection before instantiating heavy SKU/SciPy Newsvendor models
     for h in hotels_deduped:
         tags: Dict[str, str] = h["tags"]
-        tourism_val: str = h["tourism"]
-        prop_type = {
-            "hotel": "Hotel",
-            "resort": "Resort",
-            "guest_house": "Boutique Stay",
-            "hostel": "Hostel",
-            "motel": "Hotel",
-            "apartment": "Boutique Stay",
-            "chalet": "Chalet",
-            "alpine_hut": "Alpine Lodge",
-        }.get(tourism_val, "Hotel")
+        prop_type = prop_type_map.get(h["tourism"], "Hotel")
 
         amenities = _extract_amenities(tags, prop_type)
         star_num, hotel_chain = _infer_brand_and_stars(h["name"], tags)
@@ -1247,27 +1586,21 @@ def discover_live_hotels(
             tags.get("addr:housenumber"),
             tags.get("addr:street"),
             tags.get("addr:suburb") or tags.get("addr:neighbourhood"),
-            tags.get("addr:city") or locality.strip(),
+            tags.get("addr:city") or clean_loc_str,
         ]
         address = ", ".join(str(p).strip() for p in addr_parts if p and str(p).strip())
 
+        h_lat = h["lat"]
+        h_lon = h["lon"]
         norm_hotel_name = _normalize_name(h["name"])
         poi_distances: List[NearbyPoi] = []
-        seen_pois: set[str] = set()
-        for p_name, p_cat, p_lat, p_lon in pois_raw:
-            p_norm = _normalize_name(p_name)
-            if not p_norm or p_norm in seen_pois:
+        for p_name, p_norm, p_cat, p_lat, p_lon in clean_pois:
+            if abs(p_lat - h_lat) > lat_deg_tol or abs(p_lon - h_lon) > lon_deg_tol:
                 continue
-            if (
-                _is_lodging_poi(p_name)
-                or p_norm in known_hotel_norms
-                or p_norm == norm_hotel_name
-                or (len(p_norm) > 4 and (p_norm in norm_hotel_name or norm_hotel_name in p_norm))
-            ):
+            if p_norm == norm_hotel_name or (len(p_norm) > 4 and (p_norm in norm_hotel_name or norm_hotel_name in p_norm)):
                 continue
-            seen_pois.add(p_norm)
-            dist = _haversine_km(h["lat"], h["lon"], p_lat, p_lon)
-            if dist <= max(effective_radius + 6.0, 18.0):
+            dist = _haversine_km(h_lat, h_lon, p_lat, p_lon)
+            if dist <= max_poi_dist:
                 poi_distances.append(
                     NearbyPoi(
                         name=p_name,
@@ -1314,9 +1647,9 @@ def discover_live_hotels(
             address=address,
         )
 
-        # Seasonal fit score (combines POI relevance + seasonal amenity match + unmet demand gap)
-        amenity_hits = len(set(amenities) & season_amenity_prefs)
-        unmet_hits = len(set(amenities) & unmet_amenities)
+        amenity_set = set(amenities)
+        amenity_hits = len(amenity_set & season_amenity_prefs)
+        unmet_hits = len(amenity_set & unmet_amenities)
         poi_score = 0.0
         if top_pois:
             nearest_km = top_pois[0].distance_km
@@ -1337,28 +1670,76 @@ def discover_live_hotels(
             round(32.0 + poi_score + amenity_hits * 4.5 + unmet_hits * 3.0 + (persona_weight - 0.8) * 16.0, 1),
         )
 
-        norm_name = _normalize_name(h["name"])
         already_in_desk = any(
-            norm_name == existing or (len(norm_name) > 6 and norm_name in existing)
+            norm_hotel_name == existing or (len(norm_hotel_name) > 6 and norm_hotel_name in existing)
             for existing in active_names
         )
 
-        # Grounded seasonal & quality reasoning
+        composite_score = 0.45 * quality_score + 0.35 * seasonal_fit + (10.0 if not already_in_desk else 0.0)
+        if fails_gate:
+            filtered_low_quality_count += 1
+
+        scored_rows.append((
+            already_in_desk,
+            -composite_score,
+            {
+                "h": h,
+                "tags": tags,
+                "prop_type": prop_type,
+                "amenities": amenities,
+                "star_num": star_num,
+                "hotel_chain": hotel_chain,
+                "star_rating": star_rating,
+                "address": address,
+                "norm_hotel_name": norm_hotel_name,
+                "top_pois": top_pois,
+                "quality_score": quality_score,
+                "metadata_confidence": metadata_confidence,
+                "review_summary": review_summary,
+                "contact_summary": contact_summary,
+                "extracted_highlights": extracted_highlights,
+                "rec_persona": rec_persona,
+                "seasonal_fit": seasonal_fit,
+                "already_in_desk": already_in_desk,
+            },
+        ))
+
+    scored_rows.sort(key=lambda item: (item[0], item[1]))
+    top_rows = scored_rows[:80]
+
+    # Phase 2: Build rich economic projections & Newsvendor sizing only for top <= 80 candidates
+    temp_note = f" at {temp_c:.1f}°C" if temp_c is not None else ""
+    if season == SeasonRegime.FESTIVE_FAMILY:
+        trend_note = f"Winter demand favors verified stays near sunrise & trekking hubs{temp_note}"
+    elif season == SeasonRegime.LOVE_SEASON_FEB:
+        trend_note = "Couples & resort demand favors scenic stays, spa wellness & dining"
+    elif season == SeasonRegime.CORPORATE_EXPO:
+        trend_note = "Expo window favors transit-linked business hotels with Wi-Fi & dining"
+    else:
+        trend_note = "Shoulder leisure travelers prioritize verified comfort & nearby landmarks"
+
+    candidates: List[LiveHotelCandidate] = []
+    for _, _, row in top_rows:
+        h = row["h"]
+        tags = row["tags"]
+        prop_type = row["prop_type"]
+        amenities = row["amenities"]
+        star_num = row["star_num"]
+        hotel_chain = row["hotel_chain"]
+        star_rating = row["star_rating"]
+        top_pois = row["top_pois"]
+        quality_score = row["quality_score"]
+        seasonal_fit = row["seasonal_fit"]
+        rec_persona = row["rec_persona"]
+        norm_h_name = row["norm_hotel_name"]
+        already_in_desk = row["already_in_desk"]
+        extracted_highlights = row["extracted_highlights"]
+
         poi_phrase = (
             f"{top_pois[0].distance_km:.1f} km to {top_pois[0].name} ({top_pois[0].category})"
             if top_pois
-            else f"Located in {locality.strip()} corridor"
+            else f"Located in {clean_loc_str} corridor"
         )
-        temp_note = f" at {temp_c:.1f}°C" if temp_c is not None else ""
-        if season == SeasonRegime.FESTIVE_FAMILY:
-            trend_note = f"Winter demand favors verified stays near sunrise & trekking hubs{temp_note}"
-        elif season == SeasonRegime.LOVE_SEASON_FEB:
-            trend_note = "Couples & resort demand favors scenic stays, spa wellness & dining"
-        elif season == SeasonRegime.CORPORATE_EXPO:
-            trend_note = "Expo window favors transit-linked business hotels with Wi-Fi & dining"
-        else:
-            trend_note = "Shoulder leisure travelers prioritize verified comfort & nearby landmarks"
-
         highlight_preview = "; ".join(extracted_highlights[:3]) if extracted_highlights else "Verified OSM property"
         reasoning = f"{trend_note}. {poi_phrase}. Metadata highlights: {highlight_preview}."
 
@@ -1369,7 +1750,6 @@ def discover_live_hotels(
             hotel_chain=hotel_chain,
             amenity_count=len(amenities),
         )
-        norm_h_name = _normalize_name(h["name"])
         matched_live_rate = live_rates_map.get(norm_h_name)
         if matched_live_rate is None and norm_h_name:
             for r_name, r_val in live_rates_map.items():
@@ -1410,10 +1790,10 @@ def discover_live_hotels(
             PushHotelToDashboardRequest(
                 candidate_id=osm_id,
                 name=h["name"],
-                locality=locality.strip(),
+                locality=clean_loc_str,
                 star_rating=star_rating,
                 hotel_chain=hotel_chain,
-                location_tag=f"Near {top_pois[0].name}" if top_pois else locality.strip(),
+                location_tag=f"Near {top_pois[0].name}" if top_pois else clean_loc_str,
                 amenities=amenities,
                 persona_fit=rec_persona,
                 custom_tags=[],
@@ -1431,7 +1811,7 @@ def discover_live_hotels(
                 cancellation_rate=demand_est["cancellation_rate"],
             )
         )
-        eval_params = evaluate_sku_parameters(candidate_sku, OptimizationRequest(season_override=season))
+        eval_params = evaluate_sku_parameters(candidate_sku, opt_req)
         discount_ratio = max(0.05, min(0.85, (market - wholesale) / max(market, 1.0)))
         rec_block_units, rec_net_profit, _, rec_roi_pct = _evaluate_newsvendor_contract(
             sku=candidate_sku,
@@ -1445,74 +1825,63 @@ def discover_live_hotels(
 
         gist = {
             "Property": f"{prop_type} · {star_rating}",
-            "Quality": f"{quality_score:.0f}/100 ({metadata_confidence})",
-            "Nearest Spot": f"{top_pois[0].name} ({top_pois[0].distance_km:.1f} km)" if top_pois else locality.strip(),
+            "Quality": f"{quality_score:.0f}/100 ({row['metadata_confidence']})",
+            "Nearest Spot": f"{top_pois[0].name} ({top_pois[0].distance_km:.1f} km)" if top_pois else clean_loc_str,
             "TBO Status": "Already in Desk" if already_in_desk else "Unblocked / New to TBO",
         }
 
-        candidate = LiveHotelCandidate(
-            candidate_id=osm_id,
-            name=h["name"],
-            locality=locality.strip(),
-            address=address,
-            lat=round(h["lat"], 6),
-            lon=round(h["lon"], 6),
-            star_rating=star_rating,
-            hotel_chain=hotel_chain,
-            property_type=prop_type,
-            amenities=amenities,
-            extracted_highlights=extracted_highlights,
-            nearby_pois=top_pois,
-            seasonal_fit_score=seasonal_fit,
-            quality_score=quality_score,
-            metadata_confidence=metadata_confidence,
-            review_signal_summary=review_summary,
-            contact_summary=contact_summary,
-            recommended_persona=rec_persona,
-            seasonal_reasoning=reasoning,
-            gist_metadata=gist,
-            suggested_wholesale_cost=wholesale,
-            suggested_market_price=market,
-            suggested_min_lot=min_lot,
-            already_in_tbo_desk=already_in_desk,
-            source_url=source_url,
-            positive_signals=positive_signals,
-            negative_signals=negative_signals,
-            recommended_block_units=rec_block_units,
-            recommended_sell_price=round(float(eval_params["rec_price"]), 2),
-            expected_net_profit=rec_net_profit,
-            expected_roi_pct=rec_roi_pct,
-            demand_basis_label=demand_est["demand_basis_label"],
-            is_profitable_at_estimate=wholesale < (market * 0.94) and rec_net_profit > 0,
-            estimated_travel_window=resolved_window,
-            estimated_days_to_departure=resolved_dtd,
-            estimated_historical_bookings=demand_est["historical_bookings"],
-            estimated_search_volume=demand_est["search_volume"],
-            estimated_physical_capacity=demand_est["physical_capacity"],
-            estimated_was_sold_out=demand_est["was_sold_out"],
-            estimated_post_sellout_searches=demand_est["post_sellout_searches"],
-            is_live_market_rate=is_live_rate,
-            market_rate_source=rate_source,
+        candidates.append(
+            LiveHotelCandidate(
+                candidate_id=osm_id,
+                name=h["name"],
+                locality=clean_loc_str,
+                address=row["address"],
+                lat=round(h["lat"], 6),
+                lon=round(h["lon"], 6),
+                star_rating=star_rating,
+                hotel_chain=hotel_chain,
+                property_type=prop_type,
+                amenities=amenities,
+                extracted_highlights=extracted_highlights,
+                nearby_pois=top_pois,
+                seasonal_fit_score=seasonal_fit,
+                quality_score=quality_score,
+                metadata_confidence=row["metadata_confidence"],
+                review_signal_summary=row["review_summary"],
+                contact_summary=row["contact_summary"],
+                recommended_persona=rec_persona,
+                seasonal_reasoning=reasoning,
+                gist_metadata=gist,
+                suggested_wholesale_cost=wholesale,
+                suggested_market_price=market,
+                suggested_min_lot=min_lot,
+                already_in_tbo_desk=already_in_desk,
+                source_url=source_url,
+                positive_signals=positive_signals,
+                negative_signals=negative_signals,
+                recommended_block_units=rec_block_units,
+                recommended_sell_price=round(float(eval_params["rec_price"]), 2),
+                expected_net_profit=rec_net_profit,
+                expected_roi_pct=rec_roi_pct,
+                demand_basis_label=demand_est["demand_basis_label"],
+                is_profitable_at_estimate=wholesale < (market * 0.94) and rec_net_profit > 0,
+                estimated_travel_window=resolved_window,
+                estimated_days_to_departure=resolved_dtd,
+                estimated_historical_bookings=demand_est["historical_bookings"],
+                estimated_search_volume=demand_est["search_volume"],
+                estimated_physical_capacity=demand_est["physical_capacity"],
+                estimated_was_sold_out=demand_est["was_sold_out"],
+                estimated_post_sellout_searches=demand_est["post_sellout_searches"],
+                is_live_market_rate=is_live_rate,
+                market_rate_source=rate_source,
+            )
         )
-
-        # Balanced composite rank: quality prevents low-grade stays near POIs from dominating
-        composite_score = 0.45 * quality_score + 0.35 * seasonal_fit + (10.0 if not already_in_desk else 0.0)
-        if fails_gate:
-            filtered_low_quality_count += 1
-            fallback_candidates.append((composite_score, candidate))
-        else:
-            qualified_candidates.append((composite_score, candidate))
-
-    # Return all valid hotels across all star/budget tiers (not just top 4 luxury matches)
-    ranked = qualified_candidates + fallback_candidates
-    ranked.sort(key=lambda pair: (pair[1].already_in_tbo_desk, -pair[0]))
-    candidates = [pair[1] for pair in ranked[:80]]
 
     unblocked_count = sum(1 for c in candidates if not c.already_in_tbo_desk)
     already_count = len(candidates) - unblocked_count
 
     response = LiveDiscoveryResponse(
-        locality=locality.strip(),
+        locality=clean_loc_str,
         resolved_display_name=display_name,
         lat=round(lat, 5),
         lon=round(lon, 5),
@@ -1533,8 +1902,58 @@ def discover_live_hotels(
     if candidates:
         with _CACHE_LOCK:
             _cache_put(_DISCOVERY_CACHE, cache_key, response, _MAX_DISCOVERY_CACHE)
+        _persist_disk_cache_async()
 
     return response
+
+
+def discover_live_hotels(
+    locality: str,
+    radius_km: Optional[float] = None,
+    season_override: SeasonRegime = SeasonRegime.AUTO,
+    travel_window: Optional[str] = None,
+    days_to_departure: Optional[int] = None,
+) -> LiveDiscoveryResponse:
+    """
+    Fetches real live hotels & nearby POIs concurrently across the target city, applies a multi-factor
+    quality gate (stars, amenities, verifiability), extracts dynamic feature highlights, and
+    ranks by seasonal persona affinity + quality.
+    """
+    clean_locality = locality.strip()
+    if not clean_locality:
+        raise ValueError("Locality cannot be empty.")
+
+    _ensure_disk_cache_loaded()
+    season = _resolve_active_season(season_override)
+    resolved_window, resolved_dtd = _derive_travel_window(travel_window, days_to_departure)
+    radius_tag = f"{float(radius_km):.1f}" if radius_km is not None else "city"
+    cache_key = f"{clean_locality.lower()}:{radius_tag}:{season.value}:{resolved_window}:{resolved_dtd}"
+
+    now = time.time()
+    with _CACHE_LOCK:
+        cached_resp = _DISCOVERY_CACHE.get(cache_key)
+        if cached_resp:
+            age = now - cached_resp[0]
+            if age < _DISCOVERY_TTL_SEC:
+                return _refresh_tbo_desk_status(cached_resp[1])
+            if age < _DISCOVERY_STALE_TTL_SEC:
+                _trigger_background_refresh(
+                    clean_locality, radius_km, season_override, travel_window, days_to_departure, cache_key
+                )
+                return _refresh_tbo_desk_status(cached_resp[1])
+
+    return _singleflight_run(
+        "disc",
+        cache_key,
+        lambda: _execute_live_discovery(
+            locality=clean_locality,
+            radius_km=radius_km,
+            season_override=season_override,
+            travel_window=travel_window,
+            days_to_departure=days_to_departure,
+            cache_key=cache_key,
+        ),
+    )
 
 
 def build_sku_from_discovered_hotel(req: PushHotelToDashboardRequest) -> InventorySKU:

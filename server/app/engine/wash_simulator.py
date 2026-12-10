@@ -13,6 +13,11 @@ from app.schemas import (
 )
 
 
+_Z_GRID = np.linspace(-2.5, 2.5, 41)
+_Z_WEIGHTS_RAW = norm.pdf(_Z_GRID)
+_Z_WEIGHTS = _Z_WEIGHTS_RAW / np.sum(_Z_WEIGHTS_RAW)
+
+
 def _evaluate_newsvendor_contract(
     sku: InventorySKU,
     mu: float,
@@ -39,12 +44,9 @@ def _evaluate_newsvendor_contract(
     if units == 0:
         return 0, 0.0, 0.0, 0.0
 
-    z_grid = np.linspace(-2.5, 2.5, 41)
-    weights = norm.pdf(z_grid)
-    weights = weights / np.sum(weights)
-    d_grid = np.maximum(0.0, mu + z_grid * sigma_eff)
+    d_grid = np.maximum(0.0, mu + _Z_GRID * sigma_eff)
 
-    exp_sold = float(np.sum(weights * np.minimum(units, d_grid)))
+    exp_sold = float(np.sum(_Z_WEIGHTS * np.minimum(units, d_grid)))
     exp_unsold = max(0.0, float(units) - exp_sold)
     spoilage = exp_unsold * max(0.0, cost - salvage)
     profit = exp_sold * (sell_price - cost) - spoilage

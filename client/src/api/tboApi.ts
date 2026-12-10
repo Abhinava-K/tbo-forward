@@ -15,6 +15,16 @@ import type {
   WashClauseSimRequest,
   WashClauseSimResponse,
 } from '../types';
+import {
+  clearAllCaches,
+  coalesceInFlight,
+  hashString,
+  invalidateNamespaces,
+  readCacheEntry,
+  stableStringify,
+  writeCacheEntry,
+  type CacheLookupResult,
+} from '../utils/cache';
 
 const API_BASE_URLS = ['/api/v1', 'http://127.0.0.1:8000/api/v1', 'http://localhost:8000/api/v1'];
 
@@ -85,20 +95,61 @@ async function apiRequest<T>(
   throw lastError instanceof Error ? lastError : new Error('Backend unreachable');
 }
 
+export function peekCachedOptimization(
+  payload: OptimizationRequest
+): CacheLookupResult<OptimizationResponse> {
+  return readCacheEntry<OptimizationResponse>('optimization', stableStringify(payload), 'latest');
+}
+
 export function optimizeInventory(
   payload: OptimizationRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
 ): Promise<OptimizationResponse> {
-  return apiRequest<OptimizationResponse>('optimize', 'POST', payload, signal);
+  const reqKey = stableStringify(payload);
+  if (!options?.forceRefresh) {
+    const cached = readCacheEntry<OptimizationResponse>('optimization', reqKey, 'latest');
+    if (cached.status === 'fresh' && cached.data) {
+      return Promise.resolve(cached.data);
+    }
+  }
+  return coalesceInFlight(
+    `opt:${reqKey}`,
+    async (sharedSignal) => {
+      const res = await apiRequest<OptimizationResponse>('optimize', 'POST', payload, sharedSignal);
+      writeCacheEntry('optimization', reqKey, res, 'latest');
+      return res;
+    },
+    signal
+  );
 }
 
 export function simulateWashClause(
   payload: WashClauseSimRequest,
   signal?: AbortSignal
 ): Promise<WashClauseSimResponse> {
-  return apiRequest<WashClauseSimResponse>('simulate-wash-clause', 'POST', payload, signal);
+  const reqKey = stableStringify(payload);
+  const cached = readCacheEntry<WashClauseSimResponse>('wash', reqKey);
+  if (cached.status === 'fresh' && cached.data) {
+    return Promise.resolve(cached.data);
+  }
+  return coalesceInFlight(
+    `wash:${reqKey}`,
+    async (sharedSignal) => {
+      const res = await apiRequest<WashClauseSimResponse>(
+        'simulate-wash-clause',
+        'POST',
+        payload,
+        sharedSignal
+      );
+      writeCacheEntry('wash', reqKey, res);
+      return res;
+    },
+    signal
+  );
 }
 
+/** Intentionally uncached: always builds a fresh supplier PO commitment payload. */
 export function fetchSupplierPayload(
   payload: OptimizationRequest
 ): Promise<SupplierIntegrationPayload> {
@@ -109,46 +160,154 @@ export function uploadInventoryCsv(
   csvContent: string,
   filename: string
 ): Promise<{ status: string; count: number; dataset_name: string }> {
-  return apiRequest('inventory/upload-csv', 'POST', { csv_content: csvContent, filename });
+  return apiRequest<{ status: string; count: number; dataset_name: string }>('inventory/upload-csv', 'POST', {
+    csv_content: csvContent,
+    filename,
+  }).then((res) => {
+    invalidateNamespaces(['optimization', 'wash', 'telemetry']);
+    return res;
+  });
 }
 
 export function resetInventory(): Promise<{ count: number; dataset_name: string }> {
-  return apiRequest('inventory/reset', 'POST');
+  return apiRequest<{ count: number; dataset_name: string }>('inventory/reset', 'POST').then((res) => {
+    invalidateNamespaces(['optimization', 'wash', 'telemetry']);
+    return res;
+  });
 }
 
 export function fetchLearningTelemetry(
   signal?: AbortSignal
 ): Promise<ModelLearningTelemetry> {
-  return apiRequest<ModelLearningTelemetry>('learning-telemetry', 'GET', undefined, signal);
+  const cached = readCacheEntry<ModelLearningTelemetry>('telemetry', 'global');
+  if (cached.status === 'fresh' && cached.data) {
+    return Promise.resolve(cached.data);
+  }
+  return coalesceInFlight(
+    'telemetry:global',
+    async (sharedSignal) => {
+      const res = await apiRequest<ModelLearningTelemetry>('learning-telemetry', 'GET', undefined, sharedSignal);
+      writeCacheEntry('telemetry', 'global', res);
+      return res;
+    },
+    signal
+  );
 }
 
 export function submitBlockFeedback(
   payload: BlockFeedbackRequest
 ): Promise<ModelLearningTelemetry> {
-  return apiRequest<ModelLearningTelemetry>('feedback', 'POST', payload);
+  return apiRequest<ModelLearningTelemetry>('feedback', 'POST', payload).then((res) => {
+    invalidateNamespaces(['optimization', 'wash', 'telemetry']);
+    writeCacheEntry('telemetry', 'global', res);
+    return res;
+  });
 }
 
 export function resetBlockFeedback(): Promise<ModelLearningTelemetry> {
-  return apiRequest<ModelLearningTelemetry>('feedback/reset', 'POST');
+  return apiRequest<ModelLearningTelemetry>('feedback/reset', 'POST').then((res) => {
+    invalidateNamespaces(['optimization', 'wash', 'telemetry']);
+    writeCacheEntry('telemetry', 'global', res);
+    return res;
+  });
 }
 
 export function signupUser(payload: SignUpRequest): Promise<AuthSessionResponse> {
-  return apiRequest<AuthSessionResponse>('auth/signup', 'POST', payload);
+  return apiRequest<AuthSessionResponse>('auth/signup', 'POST', payload).then((res) => {
+    clearAllCaches();
+    return res;
+  });
 }
 
 export function loginUser(payload: LoginRequest): Promise<AuthSessionResponse> {
-  return apiRequest<AuthSessionResponse>('auth/login', 'POST', payload);
+  return apiRequest<AuthSessionResponse>('auth/login', 'POST', payload).then((res) => {
+    clearAllCaches();
+    return res;
+  });
+}
+
+export function peekCachedSession(
+  token: string
+): CacheLookupResult<{ user: AuthUser; expires_at: string }> {
+  const cached = readCacheEntry<{ user: AuthUser; expires_at: string }>('auth', hashString(token));
+  if (cached.data) {
+    const exp = Date.parse(cached.data.expires_at);
+    if (Number.isFinite(exp) && exp <= Date.now()) {
+      return { status: 'miss' };
+    }
+  }
+  return cached;
 }
 
 export function validateSession(
   token: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
 ): Promise<{ user: AuthUser; expires_at: string }> {
-  return apiRequest<{ user: AuthUser; expires_at: string }>('auth/me', 'GET', undefined, signal, token);
+  const tokenKey = hashString(token);
+  if (!options?.forceRefresh) {
+    const cached = peekCachedSession(token);
+    if (cached.status === 'fresh' && cached.data) {
+      return Promise.resolve(cached.data);
+    }
+  }
+  return coalesceInFlight(
+    `auth:${tokenKey}`,
+    async (sharedSignal) => {
+      const res = await apiRequest<{ user: AuthUser; expires_at: string }>(
+        'auth/me',
+        'GET',
+        undefined,
+        sharedSignal,
+        token
+      );
+      writeCacheEntry('auth', tokenKey, res);
+      return res;
+    },
+    signal
+  );
 }
 
 export function logoutUser(token: string): Promise<{ status: string }> {
+  clearAllCaches();
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('tbo-active-step');
+      window.sessionStorage.removeItem('tbo-discovery-last-locality');
+    }
+  } catch {
+    // ignore storage errors
+  }
   return apiRequest<{ status: string }>('auth/logout', 'POST', undefined, undefined, token);
+}
+
+function buildDiscoveryCacheKey(
+  locality: string,
+  radiusKm?: number,
+  season: SeasonRegime = 'AUTO',
+  travelWindow?: string,
+  daysToDeparture?: number
+): string {
+  return stableStringify({
+    locality: locality.trim().toLowerCase(),
+    radiusKm: radiusKm ?? null,
+    season,
+    travelWindow: travelWindow?.trim() || null,
+    daysToDeparture: daysToDeparture && daysToDeparture >= 1 ? daysToDeparture : null,
+  });
+}
+
+export function peekCachedDiscovery(
+  locality: string,
+  radiusKm?: number,
+  season: SeasonRegime = 'AUTO',
+  travelWindow?: string,
+  daysToDeparture?: number
+): CacheLookupResult<LiveDiscoveryResponse> {
+  return readCacheEntry<LiveDiscoveryResponse>(
+    'discovery',
+    buildDiscoveryCacheKey(locality, radiusKm, season, travelWindow, daysToDeparture)
+  );
 }
 
 export function discoverLiveHotels(
@@ -157,8 +316,17 @@ export function discoverLiveHotels(
   season: SeasonRegime = 'AUTO',
   signal?: AbortSignal,
   travelWindow?: string,
-  daysToDeparture?: number
+  daysToDeparture?: number,
+  options?: { forceRefresh?: boolean }
 ): Promise<LiveDiscoveryResponse> {
+  const cacheKey = buildDiscoveryCacheKey(locality, radiusKm, season, travelWindow, daysToDeparture);
+  if (!options?.forceRefresh) {
+    const cached = readCacheEntry<LiveDiscoveryResponse>('discovery', cacheKey);
+    if (cached.status === 'fresh' && cached.data) {
+      return Promise.resolve({ ...cached.data, cache_hit: true });
+    }
+  }
+
   const qs = new URLSearchParams({
     locality: locality.trim(),
     season,
@@ -166,11 +334,33 @@ export function discoverLiveHotels(
   if (radiusKm !== undefined) qs.set('radius_km', String(radiusKm));
   if (travelWindow) qs.set('travel_window', travelWindow);
   if (daysToDeparture && daysToDeparture >= 1) qs.set('days_to_departure', String(daysToDeparture));
-  return apiRequest<LiveDiscoveryResponse>(`discovery/hotels?${qs.toString()}`, 'GET', undefined, signal);
+
+  return coalesceInFlight(
+    `discovery:${cacheKey}`,
+    async (sharedSignal) => {
+      const res = await apiRequest<LiveDiscoveryResponse>(
+        `discovery/hotels?${qs.toString()}`,
+        'GET',
+        undefined,
+        sharedSignal
+      );
+      if (res.hotels.length > 0) {
+        writeCacheEntry('discovery', cacheKey, res);
+      }
+      return res;
+    },
+    signal
+  );
 }
 
 export function pushDiscoveredHotelToDashboard(
   payload: PushHotelToDashboardRequest
 ): Promise<PushHotelToDashboardResponse> {
-  return apiRequest<PushHotelToDashboardResponse>('discovery/push-to-dashboard', 'POST', payload);
+  return apiRequest<PushHotelToDashboardResponse>('discovery/push-to-dashboard', 'POST', payload).then(
+    (res) => {
+      // Invalidate optimization & wash estimates so radar recalculates with the new SKU immediately
+      invalidateNamespaces(['optimization', 'wash', 'telemetry']);
+      return res;
+    }
+  );
 }

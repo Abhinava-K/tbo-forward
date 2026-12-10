@@ -8,7 +8,11 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { discoverLiveHotels, pushDiscoveredHotelToDashboard } from '../api/tboApi';
+import {
+  discoverLiveHotels,
+  peekCachedDiscovery,
+  pushDiscoveredHotelToDashboard,
+} from '../api/tboApi';
 import { formatCurrency } from '../utils/formatters';
 import { DelayedTooltip } from './DelayedTooltip';
 import type {
@@ -181,6 +185,31 @@ function computeLiveCardEconomics(
   };
 }
 
+const LAST_LOCALITY_KEY = 'tbo-discovery-last-locality';
+
+function readInitialLocality(): string {
+  if (typeof window === 'undefined') return 'Manali';
+  try {
+    return window.sessionStorage.getItem(LAST_LOCALITY_KEY)?.trim() || 'Manali';
+  } catch {
+    return 'Manali';
+  }
+}
+
+function buildInitialDrafts(hotels: LiveHotelCandidate[]): Record<string, CardDraft> {
+  const nextDrafts: Record<string, CardDraft> = {};
+  for (const h of hotels) {
+    nextDrafts[h.candidate_id] = {
+      personaFit: h.recommended_persona,
+      roomCategory: 'Standard Room',
+      mealPlan: 'Breakfast Included',
+      wholesaleCost: String(Math.round(h.suggested_wholesale_cost)),
+      minLotSize: String(h.suggested_min_lot),
+    };
+  }
+  return nextDrafts;
+}
+
 export function HotelDiscoveryView({
   defaultSeason: _defaultSeason,
   pushedHotelSkus,
@@ -188,16 +217,24 @@ export function HotelDiscoveryView({
   onHotelPushed,
   onProceedToRadar,
 }: HotelDiscoveryViewProps) {
-  const [localityInput, setLocalityInput] = useState('Manali');
+  const [initialLocality] = useState(() => readInitialLocality());
+  const [localityInput, setLocalityInput] = useState(initialLocality);
   const [onlyUnblocked, setOnlyUnblocked] = useState(true);
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('profit');
   const [filterText, setFilterText] = useState('');
 
-  const [discoveryState, setDiscoveryState] = useState<AsyncState<LiveDiscoveryResponse>>({
-    status: 'idle',
+  const [discoveryState, setDiscoveryState] = useState<AsyncState<LiveDiscoveryResponse>>(() => {
+    const cached = peekCachedDiscovery(initialLocality, undefined, 'AUTO');
+    if (cached.data) {
+      return { status: 'success', data: { ...cached.data, cache_hit: true } };
+    }
+    return { status: 'idle' };
   });
-  const [drafts, setDrafts] = useState<Record<string, CardDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, CardDraft>>(() => {
+    const cached = peekCachedDiscovery(initialLocality, undefined, 'AUTO');
+    return cached.data ? buildInitialDrafts(cached.data.hotels) : {};
+  });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pushingId, setPushingId] = useState<string | null>(null);
   const [isBulkPushing, setIsBulkPushing] = useState(false);
@@ -206,38 +243,53 @@ export function HotelDiscoveryView({
   const localityInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const runSearch = useCallback((targetLocality: string) => {
+  const runSearch = useCallback((targetLocality: string, forceRefresh = false) => {
     const clean = targetLocality.trim();
     if (!clean) return;
     abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+
+    try {
+      window.sessionStorage.setItem(LAST_LOCALITY_KEY, clean);
+    } catch {
+      // ignore storage errors
+    }
 
     setPushError(null);
     setSelectedIds(new Set());
-    setDiscoveryState((prev) => ({
-      status: 'loading',
-      previous: prev.status === 'success' ? prev.data : prev.previous,
-    }));
 
-    discoverLiveHotels(clean, undefined, 'AUTO', controller.signal)
+    const cached = !forceRefresh
+      ? peekCachedDiscovery(clean, undefined, 'AUTO')
+      : { status: 'miss' as const };
+
+    if (cached.status === 'fresh' && cached.data) {
+      setDiscoveryState({ status: 'success', data: { ...cached.data, cache_hit: true } });
+      setDrafts(buildInitialDrafts(cached.data.hotels));
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (cached.status === 'stale' && cached.data) {
+      setDiscoveryState({ status: 'success', data: { ...cached.data, cache_hit: true } });
+      setDrafts(buildInitialDrafts(cached.data.hotels));
+    } else {
+      setDiscoveryState((prev) => ({
+        status: 'loading',
+        previous: prev.status === 'success' ? prev.data : prev.previous,
+      }));
+    }
+
+    discoverLiveHotels(clean, undefined, 'AUTO', controller.signal, undefined, undefined, {
+      forceRefresh,
+    })
       .then((res) => {
         if (controller.signal.aborted) return;
         setDiscoveryState({ status: 'success', data: res });
-        const nextDrafts: Record<string, CardDraft> = {};
-        for (const h of res.hotels) {
-          nextDrafts[h.candidate_id] = {
-            personaFit: h.recommended_persona,
-            roomCategory: 'Standard Room',
-            mealPlan: 'Breakfast Included',
-            wholesaleCost: String(Math.round(h.suggested_wholesale_cost)),
-            minLotSize: String(h.suggested_min_lot),
-          };
-        }
-        setDrafts(nextDrafts);
+        setDrafts(buildInitialDrafts(res.hotels));
       })
       .catch((err) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || cached.status === 'stale') return;
         setDiscoveryState((prev) => ({
           status: 'error',
           message:
@@ -248,11 +300,11 @@ export function HotelDiscoveryView({
   }, []);
 
   useEffect(() => {
-    runSearch('Manali');
+    runSearch(initialLocality);
     return () => {
       abortRef.current?.abort();
     };
-  }, [runSearch]);
+  }, [initialLocality, runSearch]);
 
   const activeData =
     discoveryState.status === 'success' ? discoveryState.data : discoveryState.previous;
@@ -482,7 +534,9 @@ export function HotelDiscoveryView({
             e.preventDefault();
             const latest = localityInputRef.current?.value ?? localityInput;
             setLocalityInput(latest);
-            runSearch(latest);
+            const sameDisplayed =
+              activeData?.locality.trim().toLowerCase() === latest.trim().toLowerCase();
+            runSearch(latest, sameDisplayed);
           }}
           className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-end"
         >
@@ -546,7 +600,7 @@ export function HotelDiscoveryView({
           <span>{discoveryState.message}</span>
           <button
             type="button"
-            onClick={() => runSearch(localityInputRef.current?.value ?? localityInput)}
+            onClick={() => runSearch(localityInputRef.current?.value ?? localityInput, true)}
             className="btn-tactile inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--danger-border)] bg-[var(--bg-panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--danger-text)] hover:opacity-90"
           >
             <RefreshCw className="h-3 w-3" />

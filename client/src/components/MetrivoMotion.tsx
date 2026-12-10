@@ -1303,7 +1303,6 @@ export function TerrainFigure({
         const norm = Math.max(0, Math.min(1, (h - 8) / 42));
         const strokeOp = 0.24 + norm * 0.62;
 
-        const bN = isoProject(gx - cellHalf, gy - cellHalf, 0);
         const bE = isoProject(gx + cellHalf, gy - cellHalf, 0);
         const bS = isoProject(gx + cellHalf, gy + cellHalf, 0);
         const bW = isoProject(gx - cellHalf, gy + cellHalf, 0);

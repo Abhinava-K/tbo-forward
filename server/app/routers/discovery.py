@@ -27,9 +27,12 @@ def get_live_nearby_hotels(
     travel_window: Optional[str] = Query(None, max_length=60, description="Check-in/out window"),
     days_to_departure: Optional[int] = Query(None, ge=1, le=365, description="Days until check-in"),
 ):
+    clean_locality = locality.strip()
+    if len(clean_locality) < 2:
+        raise HTTPException(status_code=400, detail="Locality must be at least 2 non-space characters.")
     try:
         return discover_live_hotels(
-            locality=locality,
+            locality=clean_locality,
             radius_km=radius_km,
             season_override=season,
             travel_window=travel_window,
@@ -58,7 +61,10 @@ def push_hotel_to_dashboard(
         raise HTTPException(status_code=401, detail="Session expired or invalid. Please sign in again.")
 
     sku = build_sku_from_discovered_hotel(payload)
-    saved_sku, total_count = append_inventory_sku(sku)
+    try:
+        saved_sku, total_count = append_inventory_sku(sku)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return PushHotelToDashboardResponse(
         status="PUSHED_TO_DASHBOARD",
         sku=saved_sku,

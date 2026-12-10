@@ -60,6 +60,11 @@ _SKU_MULTIPLIERS: Dict[str, float] = {}
 _SKU_FEEDBACK_COUNTS: Dict[str, int] = {}
 _LEARNED_PERSONA_WEIGHTS: Dict[str, float] = {}
 _FEEDBACK_HISTORY: List[BlockFeedbackRecord] = []
+_LEARNING_VERSION: int = 0
+
+
+def get_learning_version() -> int:
+    return _LEARNING_VERSION
 
 
 def _init_seed_feedback() -> None:
@@ -227,16 +232,20 @@ def record_block_feedback(
     if len(_FEEDBACK_HISTORY) > 50:
         _FEEDBACK_HISTORY.pop()
 
+    global _LEARNING_VERSION
+    _LEARNING_VERSION += 1
     return get_learning_telemetry()
 
 
 def reset_feedback_learning() -> ModelLearningTelemetry:
     """Clears custom feedback records and restores baseline customer-feed priors."""
+    global _LEARNING_VERSION
     _SKU_MULTIPLIERS.clear()
     _SKU_FEEDBACK_COUNTS.clear()
     _LEARNED_PERSONA_WEIGHTS.clear()
     _FEEDBACK_HISTORY.clear()
     _init_seed_feedback()
+    _LEARNING_VERSION += 1
     return get_learning_telemetry()
 
 
