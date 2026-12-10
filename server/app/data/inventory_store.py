@@ -2,7 +2,10 @@
 
 import csv
 import io
+import json
+from pathlib import Path
 import re
+import threading
 from typing import List
 
 from app.schemas import AssetType, InventorySKU
@@ -302,12 +305,46 @@ def get_seed_inventory() -> List[InventorySKU]:
     ]
 
 
+_DISCOVERED_STORE_PATH = Path(__file__).resolve().parent / ".discovered_skus.json"
+_INVENTORY_LOCK = threading.Lock()
 _ACTIVE_INVENTORY: List[InventorySKU] = get_seed_inventory()
 _ACTIVE_DATASET_NAME: str = DEFAULT_DATASET_NAME
 
 
+def _load_persisted_discovered_skus() -> None:
+    if not _DISCOVERED_STORE_PATH.exists():
+        return
+    try:
+        raw = json.loads(_DISCOVERED_STORE_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            for item in reversed(raw):
+                if isinstance(item, dict):
+                    sku = InventorySKU(**item)
+                    _ACTIVE_INVENTORY[:] = [s for s in _ACTIVE_INVENTORY if s.sku_id != sku.sku_id]
+                    _ACTIVE_INVENTORY.insert(0, sku)
+    except Exception:
+        pass
+
+
+def _save_persisted_discovered_skus(skus: List[InventorySKU]) -> None:
+    try:
+        tmp = _DISCOVERED_STORE_PATH.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps([s.model_dump(mode="json") for s in skus], indent=2),
+            encoding="utf-8",
+        )
+        tmp.replace(_DISCOVERED_STORE_PATH)
+    except Exception:
+        pass
+
+
+with _INVENTORY_LOCK:
+    _load_persisted_discovered_skus()
+
+
 def get_active_inventory() -> List[InventorySKU]:
-    return list(_ACTIVE_INVENTORY)
+    with _INVENTORY_LOCK:
+        return list(_ACTIVE_INVENTORY)
 
 
 def get_active_dataset_name() -> str:
@@ -316,13 +353,32 @@ def get_active_dataset_name() -> str:
 
 def set_active_inventory(skus: List[InventorySKU], dataset_name: str) -> None:
     global _ACTIVE_INVENTORY, _ACTIVE_DATASET_NAME
-    _ACTIVE_INVENTORY = list(skus)
-    _ACTIVE_DATASET_NAME = sanitize_filename(dataset_name) if dataset_name != DEFAULT_DATASET_NAME else dataset_name
+    with _INVENTORY_LOCK:
+        _ACTIVE_INVENTORY = list(skus)
+        _ACTIVE_DATASET_NAME = sanitize_filename(dataset_name) if dataset_name != DEFAULT_DATASET_NAME else dataset_name
+        if _DISCOVERED_STORE_PATH.exists():
+            try:
+                _DISCOVERED_STORE_PATH.unlink()
+            except Exception:
+                pass
 
 
 def reset_active_inventory() -> tuple[int, str]:
     set_active_inventory(get_seed_inventory(), DEFAULT_DATASET_NAME)
     return len(_ACTIVE_INVENTORY), _ACTIVE_DATASET_NAME
+
+
+def append_inventory_sku(sku: InventorySKU) -> tuple[InventorySKU, int]:
+    """Appends or updates a single InventorySKU in the active desk store and persists it."""
+    global _ACTIVE_INVENTORY
+    seed_ids = {s.sku_id for s in get_seed_inventory()}
+    with _INVENTORY_LOCK:
+        updated = [item for item in _ACTIVE_INVENTORY if item.sku_id != sku.sku_id]
+        updated.insert(0, sku)
+        _ACTIVE_INVENTORY = updated
+        custom_only = [item for item in _ACTIVE_INVENTORY if item.sku_id not in seed_ids]
+        _save_persisted_discovered_skus(custom_only)
+        return sku, len(_ACTIVE_INVENTORY)
 
 
 def build_template_csv() -> str:

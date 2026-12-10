@@ -2,10 +2,14 @@ import type {
   AuthSessionResponse,
   AuthUser,
   BlockFeedbackRequest,
+  LiveDiscoveryResponse,
   LoginRequest,
   ModelLearningTelemetry,
   OptimizationRequest,
   OptimizationResponse,
+  PushHotelToDashboardRequest,
+  PushHotelToDashboardResponse,
+  SeasonRegime,
   SignUpRequest,
   SupplierIntegrationPayload,
   WashClauseSimRequest,
@@ -25,9 +29,21 @@ async function apiRequest<T>(
 ): Promise<T> {
   let lastError: unknown = null;
 
+  const resolvedToken =
+    bearerToken ??
+    (() => {
+      try {
+        return typeof window !== 'undefined'
+          ? window.localStorage.getItem('tbo-session-token') ?? undefined
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+
   const headers: Record<string, string> = {};
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
-  if (bearerToken) headers['Authorization'] = `Bearer ${bearerToken}`;
+  if (resolvedToken) headers['Authorization'] = `Bearer ${resolvedToken}`;
 
   for (const base of API_BASE_URLS) {
     try {
@@ -133,4 +149,28 @@ export function validateSession(
 
 export function logoutUser(token: string): Promise<{ status: string }> {
   return apiRequest<{ status: string }>('auth/logout', 'POST', undefined, undefined, token);
+}
+
+export function discoverLiveHotels(
+  locality: string,
+  radiusKm?: number,
+  season: SeasonRegime = 'AUTO',
+  signal?: AbortSignal,
+  travelWindow?: string,
+  daysToDeparture?: number
+): Promise<LiveDiscoveryResponse> {
+  const qs = new URLSearchParams({
+    locality: locality.trim(),
+    season,
+  });
+  if (radiusKm !== undefined) qs.set('radius_km', String(radiusKm));
+  if (travelWindow) qs.set('travel_window', travelWindow);
+  if (daysToDeparture && daysToDeparture >= 1) qs.set('days_to_departure', String(daysToDeparture));
+  return apiRequest<LiveDiscoveryResponse>(`discovery/hotels?${qs.toString()}`, 'GET', undefined, signal);
+}
+
+export function pushDiscoveredHotelToDashboard(
+  payload: PushHotelToDashboardRequest
+): Promise<PushHotelToDashboardResponse> {
+  return apiRequest<PushHotelToDashboardResponse>('discovery/push-to-dashboard', 'POST', payload);
 }

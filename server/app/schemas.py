@@ -365,3 +365,107 @@ class AuthSessionResponse(BaseModel):
     token: str
     expires_at: str
     user: AuthUser
+
+
+class NearbyPoi(BaseModel):
+    name: str
+    category: str
+    distance_km: float = Field(ge=0.0)
+    lat: float
+    lon: float
+
+
+class LiveHotelCandidate(BaseModel):
+    candidate_id: str
+    name: str
+    locality: str
+    address: str
+    lat: float
+    lon: float
+    star_rating: str
+    hotel_chain: str
+    property_type: str
+    amenities: List[str] = Field(default_factory=list)
+    extracted_highlights: List[str] = Field(default_factory=list)
+    nearby_pois: List[NearbyPoi] = Field(default_factory=list)
+    seasonal_fit_score: float = Field(ge=0.0, le=100.0)
+    quality_score: float = Field(ge=0.0, le=100.0)
+    metadata_confidence: str = "Medium"
+    review_signal_summary: str = ""
+    contact_summary: str = ""
+    recommended_persona: str
+    seasonal_reasoning: str
+    gist_metadata: Dict[str, str] = Field(default_factory=dict)
+    suggested_wholesale_cost: float = Field(gt=0.0)
+    suggested_market_price: float = Field(gt=0.0)
+    suggested_min_lot: int = Field(ge=1)
+    already_in_tbo_desk: bool = False
+    source_url: str
+    positive_signals: List[str] = Field(default_factory=list)
+    negative_signals: List[str] = Field(default_factory=list)
+    recommended_block_units: int = Field(default=0, ge=0)
+    recommended_sell_price: float = Field(default=0.0, ge=0.0)
+    expected_net_profit: float = 0.0
+    expected_roi_pct: float = 0.0
+    demand_basis_label: str = "Estimated from star tier & map signals"
+    is_profitable_at_estimate: bool = True
+    estimated_travel_window: str = "2026-12-18 to 2026-12-28"
+    estimated_days_to_departure: int = 24
+    estimated_historical_bookings: int = 40
+    estimated_search_volume: int = 1400
+    estimated_physical_capacity: int = 100
+    estimated_was_sold_out: bool = False
+    estimated_post_sellout_searches: int = 0
+    is_live_market_rate: bool = False
+    market_rate_source: str = "Tier Benchmark"
+
+
+class LiveDiscoveryResponse(BaseModel):
+    locality: str
+    resolved_display_name: str
+    lat: float
+    lon: float
+    season_regime: str
+    season_label: str
+    season_specialties: List[str] = Field(default_factory=list)
+    live_weather_summary: str
+    weather_advisory: Optional[str] = None
+    cache_hit: bool = False
+    filtered_low_quality_count: int = Field(default=0, ge=0)
+    learned_persona_priorities: Dict[str, float] = Field(default_factory=dict)
+    unblocked_count: int = Field(ge=0)
+    already_indexed_count: int = Field(ge=0)
+    hotels: List[LiveHotelCandidate] = Field(default_factory=list)
+    sources_used: List[str] = Field(default_factory=list)
+
+
+class PushHotelToDashboardRequest(BaseModel):
+    candidate_id: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=2, max_length=160)
+    locality: str = Field(min_length=2, max_length=80)
+    star_rating: str = Field(default="4-Star", max_length=40)
+    hotel_chain: str = Field(default="Independent", max_length=80)
+    location_tag: str = Field(default="Locality Center", max_length=80)
+    amenities: List[str] = Field(default_factory=list)
+    persona_fit: str = Field(default="Family & Leisure", max_length=60)
+    custom_tags: List[str] = Field(default_factory=list)
+    seasonal_reasoning: str = Field(min_length=4, max_length=400)
+    wholesale_cost: float = Field(gt=0.0)
+    current_market_price: float = Field(gt=0.0)
+    min_lot_size: int = Field(ge=1, default=8)
+    travel_window: str = Field(default="2026-12-18 to 2026-12-28", max_length=60)
+    days_to_departure: int = Field(ge=1, default=24)
+    historical_bookings: Optional[int] = Field(default=None, ge=0)
+    search_volume: Optional[int] = Field(default=None, ge=0)
+    physical_capacity: Optional[int] = Field(default=None, ge=1)
+    was_sold_out: Optional[bool] = None
+    post_sellout_searches: Optional[int] = Field(default=None, ge=0)
+    cancellation_rate: Optional[float] = Field(default=None, ge=0.0, le=0.95)
+    room_category: str = Field(default="Standard Room", max_length=60)
+    meal_plan: str = Field(default="Breakfast Included", max_length=60)
+
+
+class PushHotelToDashboardResponse(BaseModel):
+    status: str
+    sku: InventorySKU
+    total_inventory_count: int

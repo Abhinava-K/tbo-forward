@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import {
   Activity,
   BarChart3,
+  Compass,
   FileSpreadsheet,
 } from 'lucide-react';
 import type { ActiveStep } from '../types';
@@ -21,6 +22,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'data', label: 'Data & Signals', icon: FileSpreadsheet },
   { id: 'radar', label: 'Decision Radar', icon: Activity },
+  { id: 'discovery', label: 'Hotel Discovery', icon: Compass },
   { id: 'analytics', label: 'Analytics & Export', icon: BarChart3 },
 ];
 
@@ -50,7 +52,7 @@ export function NavRail({
           Procurement Desk
         </p>
 
-        <nav className="grid grid-cols-3 gap-1.5 md:grid-cols-1 md:gap-1" aria-label="Workflow Stages">
+        <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 md:grid-cols-1 md:gap-1" aria-label="Workflow Stages">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeStep === item.id;

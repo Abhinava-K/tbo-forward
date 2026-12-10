@@ -9,6 +9,7 @@ import {
 import { AnalyticsView } from './components/AnalyticsView';
 import { DataIngestionView } from './components/DataIngestionView';
 import { DecisionRadarView } from './components/DecisionRadarView';
+import { HotelDiscoveryView } from './components/HotelDiscoveryView';
 import { KpiStrip } from './components/KpiStrip';
 import { SupplierPayloadModal } from './components/Modals';
 import { NavRail } from './components/NavRail';
@@ -68,6 +69,7 @@ export function App() {
   const [params, setParams] = useState<OptimizationRequest>(DEFAULT_PARAMS);
   const [lockedLots, setLockedLots] = useState<Record<string, number>>({});
   const [customMarkups, setCustomMarkups] = useState<Record<string, number>>({});
+  const [pushedHotelSkus, setPushedHotelSkus] = useState<Record<string, string>>({});
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [optState, setOptState] = useState<AsyncState<OptimizationResponse>>({
@@ -134,8 +136,34 @@ export function App() {
           setAuthStatus('authenticated');
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : '';
+        const isTransientBackendReload =
+          msg.includes('Backend unreachable') ||
+          msg.includes('Failed to fetch') ||
+          msg.startsWith('HTTP 5');
+        if (isTransientBackendReload) {
+          // Retry once after brief delay in case uvicorn is mid-reload
+          window.setTimeout(() => {
+            if (!controller.signal.aborted) {
+              validateSession(sessionToken, controller.signal)
+                .then((res) => {
+                  if (!controller.signal.aborted) {
+                    setCurrentUser(res.user);
+                    setAuthStatus('authenticated');
+                  }
+                })
+                .catch(() => {
+                  if (!controller.signal.aborted) {
+                    setCurrentUser(null);
+                    setAuthStatus('unauthenticated');
+                  }
+                });
+            }
+          }, 900);
+          return;
+        }
         try {
           window.localStorage.removeItem(SESSION_TOKEN_KEY);
         } catch {
@@ -285,6 +313,7 @@ export function App() {
   const handleDatasetChanged = useCallback(() => {
     setLockedLots({});
     setCustomMarkups({});
+    setPushedHotelSkus({});
     setSelectedSkuId(null);
     setReloadNonce((n) => n + 1);
   }, []);
@@ -362,6 +391,7 @@ export function App() {
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col md:overflow-y-auto">
         <TopHeader
+          activeStep={activeStep}
           isComputing={optState.status === 'loading'}
           lockedCount={lockedCount}
           hasData={Boolean(optData)}
@@ -374,6 +404,7 @@ export function App() {
               exportPurchaseOrdersCsv(optData.allocations, lockedLots);
             }
           }}
+          onOpenDiscovery={() => setActiveStep('discovery')}
           onOpenSupplierModal={handleOpenSupplierModal}
           onLogout={handleLogout}
         />
@@ -436,6 +467,19 @@ export function App() {
                   onSelectSku={setSelectedSkuId}
                 />
               )}
+
+              {activeStep === 'discovery' && (
+                <HotelDiscoveryView
+                  defaultSeason={params.season_override ?? 'AUTO'}
+                  pushedHotelSkus={pushedHotelSkus}
+                  activeHotelNames={optData.allocations.map((a) => a.name)}
+                  onHotelPushed={(candidateId, skuId) => {
+                    setPushedHotelSkus((prev) => ({ ...prev, [candidateId]: skuId }));
+                    setReloadNonce((n) => n + 1);
+                  }}
+                  onProceedToRadar={() => setActiveStep('radar')}
+                />
+              )}
             </>
           )}
         </main>
@@ -475,7 +519,9 @@ export function App() {
 
   return (
     <>
-      <SiteLoader brand="TBO Forward" duration={3.0} ready={isAppReady} />
+      {route === 'home' && (
+        <SiteLoader brand="TBO Forward" duration={3.0} ready={isAppReady} />
+      )}
       {viewContent}
     </>
   );

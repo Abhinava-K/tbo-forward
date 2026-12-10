@@ -13,7 +13,7 @@ if _SERVER_DIR not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import auth, health, inventory, optimization
+from app.routers import auth, discovery, health, inventory, optimization
 
 app = FastAPI(
     title="TBO Forward Optimization Core",
@@ -32,3 +32,4 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(inventory.router)
 app.include_router(optimization.router)
+app.include_router(discovery.router)

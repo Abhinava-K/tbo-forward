@@ -1,8 +1,9 @@
-import { Download, Home, LogOut, Moon, RefreshCw, Sun, Unlock } from 'lucide-react';
-import type { AuthUser } from '../types';
+import { Compass, Download, Home, LogOut, Moon, RefreshCw, Sun, Unlock } from 'lucide-react';
+import type { ActiveStep, AuthUser } from '../types';
 import { navigateTo, ROUTES } from '../utils/router';
 
 interface TopHeaderProps {
+  activeStep: ActiveStep;
   isComputing: boolean;
   lockedCount: number;
   hasData: boolean;
@@ -11,11 +12,13 @@ interface TopHeaderProps {
   onToggleTheme: () => void;
   onUnlockAll: () => void;
   onExportCsv: () => void;
+  onOpenDiscovery: () => void;
   onOpenSupplierModal: () => void;
   onLogout: () => void;
 }
 
 export function TopHeader({
+  activeStep,
   isComputing,
   lockedCount,
   hasData,
@@ -24,6 +27,7 @@ export function TopHeader({
   onToggleTheme,
   onUnlockAll,
   onExportCsv,
+  onOpenDiscovery,
   onOpenSupplierModal,
   onLogout,
 }: TopHeaderProps) {
@@ -78,6 +82,19 @@ export function TopHeader({
             <Moon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
           )}
           <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenDiscovery}
+          className={`btn-tactile inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            activeStep === 'discovery'
+              ? 'border-[var(--accent-pill-border)] bg-[var(--accent-pill-bg)] text-[var(--accent-text)]'
+              : 'border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-hero)] hover:bg-[var(--bg-hover)]'
+          }`}
+        >
+          <Compass className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+          <span>Discover Hotels</span>
         </button>
 
         <button

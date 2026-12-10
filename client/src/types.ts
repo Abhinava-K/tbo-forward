@@ -1,6 +1,6 @@
 export type AssetType = 'HOTEL' | 'FLIGHT';
 
-export type ActiveStep = 'data' | 'radar' | 'analytics';
+export type ActiveStep = 'data' | 'radar' | 'analytics' | 'discovery';
 
 export type L2BRegime = 'TRUE_SUPPLY_SHORTAGE' | 'PRICE_FRICTION_MIRAGE' | 'STABLE_CONVERSION';
 
@@ -303,4 +303,111 @@ export interface SupplierIntegrationPayload {
     days_of_supply: number;
     order_request_pressure_score: number;
   }>;
+}
+
+export interface NearbyPoi {
+  name: string;
+  category: string;
+  distance_km: number;
+  lat: number;
+  lon: number;
+}
+
+export interface LiveHotelCandidate {
+  candidate_id: string;
+  name: string;
+  locality: string;
+  address: string;
+  lat: number;
+  lon: number;
+  star_rating: string;
+  hotel_chain: string;
+  property_type: string;
+  amenities: string[];
+  extracted_highlights: string[];
+  nearby_pois: NearbyPoi[];
+  seasonal_fit_score: number;
+  quality_score: number;
+  metadata_confidence: string;
+  review_signal_summary: string;
+  contact_summary: string;
+  recommended_persona: string;
+  seasonal_reasoning: string;
+  gist_metadata: Record<string, string>;
+  suggested_wholesale_cost: number;
+  suggested_market_price: number;
+  suggested_min_lot: number;
+  already_in_tbo_desk: boolean;
+  source_url: string;
+  positive_signals: string[];
+  negative_signals: string[];
+  recommended_block_units: number;
+  recommended_sell_price: number;
+  expected_net_profit: number;
+  expected_roi_pct: number;
+  demand_basis_label: string;
+  is_profitable_at_estimate: boolean;
+  estimated_travel_window: string;
+  estimated_days_to_departure: number;
+  estimated_historical_bookings: number;
+  estimated_search_volume: number;
+  estimated_physical_capacity: number;
+  estimated_was_sold_out: boolean;
+  estimated_post_sellout_searches: number;
+  is_live_market_rate: boolean;
+  market_rate_source: string;
+}
+
+export interface LiveDiscoveryResponse {
+  locality: string;
+  resolved_display_name: string;
+  lat: number;
+  lon: number;
+  season_regime: string;
+  season_label: string;
+  season_specialties: string[];
+  live_weather_summary: string;
+  weather_advisory?: string | null;
+  cache_hit?: boolean;
+  filtered_low_quality_count?: number;
+  learned_persona_priorities: Record<string, number>;
+  unblocked_count: number;
+  already_indexed_count: number;
+  hotels: LiveHotelCandidate[];
+  sources_used: string[];
+}
+
+export interface PushHotelToDashboardRequest {
+  candidate_id: string;
+  name: string;
+  locality: string;
+  star_rating: string;
+  hotel_chain: string;
+  location_tag: string;
+  amenities: string[];
+  persona_fit: string;
+  custom_tags: string[];
+  seasonal_reasoning: string;
+  wholesale_cost: number;
+  current_market_price: number;
+  min_lot_size: number;
+  travel_window?: string;
+  days_to_departure?: number;
+  historical_bookings?: number;
+  search_volume?: number;
+  physical_capacity?: number;
+  was_sold_out?: boolean;
+  post_sellout_searches?: number;
+  room_category?: string;
+  meal_plan?: string;
+}
+
+export interface PushHotelToDashboardResponse {
+  status: string;
+  sku: {
+    sku_id: string;
+    name: string;
+    destination: string;
+  };
+  total_inventory_count: number;
 }

@@ -24,6 +24,9 @@ __pycache__/
 venv/
 env/
 *.egg-info/
+server/app/data/.auth_store.json
+server/app/data/.discovered_skus.json
+*.tmp
 
 # Node / Client build & dependency artifacts
 node_modules/
